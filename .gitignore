@@ -1,1 +1,9 @@
 Multi-Agent-Dev-Stack.docx
+.venv/
+__pycache__/
+*.egg-info/
+dist/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.agentstack/

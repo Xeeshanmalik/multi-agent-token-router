@@ -1,0 +1,51 @@
+import pytest
+from typer.testing import CliRunner
+
+from agentstack import __version__
+from agentstack.cli import EXIT_NOT_IMPLEMENTED, app
+
+runner = CliRunner()
+
+COMMANDS = [
+    "doctor", "init", "up", "down", "daemon", "open", "install-launchers",
+    "shell", "run", "plan", "status", "merge", "discard", "stats", "eval", "mcp",
+]  # fmt: skip
+
+
+def test_help_lists_every_command() -> None:
+    result = runner.invoke(app, ["--help"])
+    assert result.exit_code == 0
+    for command in COMMANDS:
+        assert command in result.output
+
+
+def test_version() -> None:
+    result = runner.invoke(app, ["--version"])
+    assert result.exit_code == 0
+    assert __version__ in result.output
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [["doctor"], ["up", "--gpu", "mlx"], ["daemon", "status"], ["run", "fix it"], ["stats"]],
+)
+def test_unbuilt_command_exits_not_implemented(argv: list[str]) -> None:
+    result = runner.invoke(app, argv)
+    assert result.exit_code == EXIT_NOT_IMPLEMENTED
+
+
+def test_run_accepts_agent_tag() -> None:
+    result = runner.invoke(app, ["run", "fix it", "@codex", "--dry-run"])
+    assert result.exit_code == EXIT_NOT_IMPLEMENTED
+
+
+def test_run_rejects_unknown_agent_tag() -> None:
+    result = runner.invoke(app, ["run", "fix it", "@gpt"])
+    assert result.exit_code != 0
+    assert result.exit_code != EXIT_NOT_IMPLEMENTED
+
+
+def test_invalid_gpu_rejected() -> None:
+    result = runner.invoke(app, ["up", "--gpu", "rocm"])
+    assert result.exit_code != 0
+    assert result.exit_code != EXIT_NOT_IMPLEMENTED
