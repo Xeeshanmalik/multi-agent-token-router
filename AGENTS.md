@@ -1,0 +1,22 @@
+# AGENTS.md — agentstack
+
+Spec: `docs/BUILD_PROMPT.md`. Verified CLI flags: `docs/cli-contracts.md`.
+
+## Project
+
+- Python 3.12, `uv`, src layout: `src/agentstack/`, tests in `tests/unit/` and `tests/integration/`.
+- **Verify command:** `uv run ruff format --check . && uv run ruff check . && uv run mypy --strict src && uv run pytest -q`
+- **Shared interfaces live in `src/agentstack/contracts.py`** (and the telemetry DDL in
+  `src/agentstack/telemetry/schema.sql`). Import from there; never redefine these types.
+  **Changing either file needs integrator approval.**
+- Commands not built yet exit with code 3 and name the milestone that delivers them.
+- Milestones: `feat(mN): …` commits; stop after each, report and wait for "go".
+
+## Working rules for the coding agent (from BUILD_PROMPT §8)
+
+- **Verify, don't guess.** Run each tool's `--help`/`--version` before coding against it; adapt to what it prints and record it in `docs/cli-contracts.md`.
+- **Consent before cost.** No paid agent calls, model downloads, image pulls or global installs without my explicit go-ahead in this session. Unit tests and CI use `fake.py` and the fake OpenAI server only.
+- **Ask only when it matters.** For a costly-to-reverse choice (data model, config schema, CLI surface), ask one concise question. Otherwise choose the simplest option, note it in the report, and continue.
+- **Complete, small, typed.** No placeholder TODOs, no dead code; full type hints; modules under ~400 lines; docstrings on public functions; one behavior per test.
+- **Safety.** No destructive git commands on my working tree, no secrets in output or commits, never weaken a sandbox to make a test pass.
+- **Be economical.** Read files selectively, don't echo large files, keep reports short.

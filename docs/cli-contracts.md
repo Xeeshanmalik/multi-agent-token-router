@@ -1,0 +1,105 @@
+# CLI contracts (verified)
+
+Captured on **2026-12-07** from `--help` / `--version` on the integration Mac. No paid calls,
+logins or downloads were made. Re-run these checks whenever a CLI updates; adapters code against
+this file, not against BUILD_PROMPT §2.
+
+## Machine
+
+| Item | Value |
+|---|---|
+| Chip | Apple M5 Max (arm64) |
+| RAM | **36 GB** |
+| OS | macOS 26.7.3 |
+| Free disk | 1.6 TB |
+| Port 8000 | free |
+| Toolchain | uv 0.13.13 · Python 3.12.16 · ripgrep 16.0.0 · git 2.56.1 · gh, node, npm present |
+
+## Installed vs missing
+
+| Tool | Status | Version |
+|---|---|---|
+| `claude` | installed | 2.1.337 |
+| `codex` | installed | codex-cli 0.174.0 |
+| `agy` | installed (`~/.local/bin`) | 1.5.25 |
+| `qwen` | installed | 0.29.5 |
+| `ollama` | installed | 0.40.21 |
+| `gemini` | **missing** | n/a |
+| `llama-server`, `mlx_lm.server`, `mlx_vlm.server` | **missing** | n/a |
+| `vllm`, `docker`, `nvidia-smi` | **missing** (expected on a Mac) | n/a |
+
+## Differences from BUILD_PROMPT §2
+
+| CLI | §2 says | Actually | Impact |
+|---|---|---|---|
+| claude | `--max-turns` if listed | **Not listed** | Don't pass it; bound runs with `--max-budget-usd` plus the adapter timeout. |
+| claude | modes `plan\|acceptEdits\|auto\|dontAsk` | `acceptEdits\|auto\|bypassPermissions\|manual\|dontAsk\|plan` | Config accepts these; `bypassPermissions` requires `allow_dangerous: true`. |
+| claude | `--bare` needs `ANTHROPIC_API_KEY` | `ANTHROPIC_API_KEY` **or** `apiKeyHelper` via `--settings`; also skips LSP, plugin sync, auto-memory, keychain reads | Detect either for untrusted repos. |
+| codex | `codex exec --ask-for-approval …` | `-a/--ask-for-approval` is on **top-level `codex` only**; `codex exec` has `--approve-for-me` and `-c key=value` | M2: confirm `codex -a never exec …` or `codex exec -c approval_policy="never"` and pick one. |
+| codex | `codex mcp-server` exposes `codex`/`codex-reply` | **No `mcp-server` subcommand**; there are `mcp` (manage servers) and `app-server` (experimental) | Nothing depends on it. Drop it from the docs. |
+| codex | `-o out.json` | `-o` = `--output-last-message <FILE>` (final message only) | Use `--output-schema` + `-o` for the structured result, `--json` for usage events. |
+| codex | `--profile` | `-p/--profile` layers `$CODEX_HOME/<name>.config.toml` on the base config | Fine. |
+| agy | (none listed) | Extra: `--effort low\|medium\|high\|xhigh\|max`, `--print-timeout`, `-r/--resume` alias of `--conversation`; subcommands `models`, `usage` | Pass `--effort` explicitly; `agy usage` can feed the budget guard later. |
+| qwen | `-p` expected | `-p/--prompt` exists but is **deprecated**; the positional prompt is one-shot by default | Use the positional prompt. |
+| ollama | MLX runner via Ollama | `OLLAMA_HOST` confirmed; **`--help` doesn't mention MLX** | M1: check the runner and that the `qwen4:35b-a3b-nvfp4` tag exists (needs consent to pull). |
+
+## Per-CLI contract
+
+### claude 2.1.337
+- Headless: `-p/--print`; `--output-format text|json|stream-json`; `--input-format`.
+- `--json-schema <schema>` (print only); `--max-budget-usd <amount>` (print only).
+- `--permission-mode acceptEdits|auto|bypassPermissions|manual|dontAsk|plan`.
+- `--permission-prompts host|none` (default `host`); `none` denies anything that would prompt.
+- `--allowedTools/--allowed-tools <tools...>`, `--append-system-prompt`, `--mcp-config <configs...>`,
+  `--strict-mcp-config`, `--settings <file-or-json>`, `--add-dir`, `--model`, `--fallback-model`.
+- `-r/--resume [id]`, `--no-session-persistence` (print only).
+- `--bare`: skips hooks, LSP, plugin sync, auto-memory, keychain reads and CLAUDE.md discovery;
+  auth only via `ANTHROPIC_API_KEY` or `apiKeyHelper`.
+- `--dangerously-skip-permissions` exists; never used unless config opts in.
+
+### codex-cli 0.174.0
+- `codex exec [OPTIONS] [PROMPT]`; subcommands `resume`, `fork`, `review`.
+- `--json` (JSONL events), `-o/--output-last-message <FILE>`, `--output-schema <FILE>`.
+- `-s/--sandbox read-only|workspace-write|danger-full-access`, `-m/--model`, `-p/--profile`,
+  `-C/--cd <DIR>`, `-c/--config key=value`, `--skip-git-repo-check`, `--approve-for-me`.
+- `--oss` + `--local-provider lmstudio|ollama` (tier 1 fallback).
+- `--ignore-user-config`, `--ignore-rules`; dangerous: `--dangerously-bypass-approvals-and-sandbox`,
+  `--dangerously-bypass-hook-trust` (never used).
+- `codex exec resume [SESSION_ID] [PROMPT]` or `--last`; also accepts `--json`.
+- Top-level `codex -a/--ask-for-approval on-request|never`.
+
+### agy 1.5.25
+- `-p/--print/--prompt`, `--output-format text|json|stream-json`, `--input-format text|stream-json`.
+- `--json-schema` (inline JSON or a file path), `--mode accept-edits|auto|plan`, `--sandbox`,
+  `--model`, `--effort low|medium|high|xhigh|max`, `--print-timeout`.
+- `--continue/-c`, `--conversation/-r/--resume <id>`, `--add-dir`, `--settings`.
+- Subcommands: `models`, `usage`, `conversations`, `mcp`, `acp`.
+
+### qwen 0.29.5
+- Positional `query` = one-shot; `-i/--prompt-interactive` for interactive.
+- `-o/--output-format text|json|stream-json`; `--json-schema` (JSON literal or `@file`; registers a
+  synthetic `structured_output` tool and ends the session on the first valid call).
+- `--approval-mode plan|default|auto-edit|auto|yolo`; `-y/--yolo` (never used).
+- `-m/--model`, `--auth-type openai`, `--openai-base-url`, `--openai-api-key`; env `OPENAI_*` per §2.
+- `--max-tool-calls N` (exit code 55 when exceeded); `-s/--sandbox`.
+- Verdict: usable headless, so the tier 1 fallbacks (`codex --oss`, built-in worker) are backups only.
+
+### ollama 0.40.21
+- `ollama serve`; `OLLAMA_HOST` (default `127.0.0.1:11434`), set to `127.0.0.1:8000` for agentstack.
+
+## Not confirmable without consent (paid call, login check or download)
+
+- JSON output field names: claude `result`/`session_id`/`total_cost_usd`/`structured_output`;
+  codex JSONL event names; agy `.response`; qwen JSON shape. **M2 fixtures.**
+- Login state of claude, codex, agy. **M1/M2 `doctor`.**
+- agy: unknown `--model` exits non-zero; AGENTS.md/GEMINI.md discovery.
+- codex: MCP auto-cancel in `exec`; project config only for trusted projects.
+- claude `-p` running repo hooks and `.mcp.json` in untrusted folders.
+- Qwen4-35B-A3B: tag/availability, memory footprint, `reasoning_effort` mapping per backend. **M1.**
+- Gemini CLI path (not installed) and the whole CUDA path (no Nvidia here): manual or Linux test.
+
+## Risks noted for M1
+
+- **36 GB RAM** puts this Mac in the "Mac 32 GB → Qwen4 4-bit, 32k, benchmark first" profile,
+  not ≥48 GB. A 4-bit 35B MoE plus the ~20.5B N-gram table may not leave the memory guard's
+  4 GB headroom; M1 must measure before choosing between it and a smaller Qwen.
