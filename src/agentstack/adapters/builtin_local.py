@@ -1,27 +1,31 @@
-"""Fallback tier 1 worker: a direct tool-calling loop against the local OpenAI-compatible server.
+"""Fallback tier 1 worker: a tool loop over B1's `LocalClient` (FIFO gate, retries, cancel).
 
 Three tools (`read_file`, `search`, `apply_patch`) plus `finish`, all confined to the task
-directory. Uses plain `httpx`; switching to `agentstack.llm.local_client` (B1) is a follow-up.
+directory. Each turn the model returns ONE schema-constrained JSON action, so no server-side
+tool-call parser is needed; tool results go back as user messages (`LocalClient` is text-only).
 """
 
 import json
 import shutil
 import subprocess
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-import httpx
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from agentstack.adapters import _common as common
 from agentstack.adapters import _result as res
+from agentstack.backends.base import BackendBase
 from agentstack.config import ReasoningEffort
-from agentstack.contracts import AgentResult, ErrorKind, TaskSpec, worker_result_json_schema
+from agentstack.contracts import AgentResult, ErrorKind, TaskSpec
+from agentstack.llm.local_client import CancelToken, LocalClient, LocalClientError, Message
 
-DEFAULT_BASE_URL = "http://127.0.0.1:8000/v1"
 _MAX_READ_BYTES = 100_000
 _MAX_TOOL_OUTPUT = 8_000
 _FORBIDDEN_TOP = ".git"
+_RESULT_FIELDS = {"status", "summary", "files_changed", "followups"}
 
 
 class ToolError(Exception):
@@ -102,38 +106,49 @@ def apply_patch(root: Path, patch: str) -> str:
     return "patch applied"
 
 
-def _tool_schemas(readonly: bool) -> list[dict[str, Any]]:
-    def fn(name: str, desc: str, props: dict[str, Any], req: list[str]) -> dict[str, Any]:
-        params = {"type": "object", "properties": props, "required": req}
-        return {
-            "type": "function",
-            "function": {"name": name, "description": desc, "parameters": params},
-        }
+class _Action(BaseModel):
+    """One model turn. Every field is required (strict schemas); unused ones stay empty."""
 
-    string = {"type": "string"}
-    tools = [
-        fn(
-            "read_file",
-            "Read a file with line numbers.",
-            {"path": string, "start": {"type": "integer"}, "end": {"type": "integer"}},
-            ["path"],
-        ),
-        fn("search", "Ripgrep search.", {"pattern": string, "path": string}, ["pattern"]),
-    ]
-    if not readonly:
-        tools.append(fn("apply_patch", "Apply a unified diff.", {"patch": string}, ["patch"]))
-    finish_params = worker_result_json_schema()
-    tools.append(
-        {
-            "type": "function",
-            "function": {
-                "name": "finish",
-                "description": "End the task with the structured result.",
-                "parameters": finish_params,
-            },
-        }
-    )
-    return tools
+    model_config = ConfigDict(extra="forbid")
+
+    tool: Literal["read_file", "search", "apply_patch", "finish"]
+    path: str
+    start: int
+    end: int
+    pattern: str
+    patch: str
+    status: Literal["done", "partial", "failed"]
+    summary: str
+    files_changed: list[str]
+    followups: list[str]
+
+
+class _ReadOnlyAction(_Action):
+    """Same as `_Action` but `apply_patch` is not a legal choice."""
+
+    tool: Literal["read_file", "search", "finish"]
+
+
+_PROTOCOL = """\
+You work through tools. Reply with exactly ONE JSON object per turn and nothing else.
+Set "tool" to one of:
+- read_file: uses path, start, end (1-based lines; 0 means whole file / to the end).
+- search: uses pattern and path ("" means the whole task directory).
+- apply_patch: uses patch, a unified diff with a/ b/ prefixes (not available if read-only).
+- finish: uses status, summary (<=150 words), files_changed, followups. Call it when done.
+Fields a tool does not use must be "" (strings), 0 (numbers) or [] (lists); status "done".
+Tool results arrive in the next message. Paths stay inside the task directory."""
+
+
+def action_schema(readonly: bool) -> dict[str, Any]:
+    """JSON schema for one action, with `tool` first so it is chosen before its arguments."""
+    schema = (_ReadOnlyAction if readonly else _Action).model_json_schema()
+    props = schema["properties"]
+    schema["properties"] = {
+        "tool": props["tool"],
+        **{k: v for k, v in props.items() if k != "tool"},
+    }
+    return schema
 
 
 class BuiltinLocalAdapter:
@@ -144,117 +159,108 @@ class BuiltinLocalAdapter:
 
     def __init__(
         self,
-        model: str,
-        base_url: str = DEFAULT_BASE_URL,
+        client: LocalClient,
+        is_healthy: Callable[[], bool],
         reasoning_effort: ReasoningEffort = "low",
         max_turns: int = 20,
         runs_dir: Path = res.DEFAULT_RUNS_DIR,
-        client: httpx.Client | None = None,
+        cancel: CancelToken | None = None,
     ) -> None:
-        self._model = model
-        self._base_url = base_url.rstrip("/")
+        self._client = client
+        self._is_healthy = is_healthy
         self._effort = reasoning_effort
         self._max_turns = max_turns
         self._runs_dir = runs_dir
-        self._client = client or httpx.Client()
+        self._cancel = cancel
+
+    @classmethod
+    def from_backend(
+        cls,
+        backend: BackendBase,
+        max_concurrency: int = 1,
+        **kwargs: Any,
+    ) -> "BuiltinLocalAdapter":
+        """Build the adapter and its `LocalClient` from a running backend."""
+        client = LocalClient(
+            backend.endpoint(),
+            backend.model_id(),
+            backend.reasoning_params,
+            max_concurrency=max_concurrency,
+        )
+        return cls(client, backend.health, **kwargs)
 
     def available(self) -> bool:
-        """Return True if the local server answers `GET /models`."""
-        try:
-            return self._client.get(f"{self._base_url}/models", timeout=2.0).is_success
-        except httpx.HTTPError:
-            return False
+        """Return True if the local server answers `GET /v1/models`."""
+        return self._is_healthy()
 
-    def _dispatch(self, root: Path, name: str, args: dict[str, Any], readonly: bool) -> str:
+    @staticmethod
+    def _dispatch(root: Path, action: _Action, readonly: bool) -> str:
         try:
-            if name == "read_file":
-                return read_file(
-                    root, str(args["path"]), int(args.get("start", 1)), args.get("end")
-                )
-            if name == "search":
-                return search(root, str(args["pattern"]), str(args.get("path", ".")))
-            if name == "apply_patch" and not readonly:
-                return apply_patch(root, str(args["patch"]))
-        except (KeyError, TypeError, ValueError) as exc:
-            return f"error: bad arguments: {exc}"
+            if action.tool == "read_file":
+                end = action.end if action.end > 0 else None
+                return read_file(root, action.path, max(action.start, 1), end)
+            if action.tool == "search":
+                return search(root, action.pattern, action.path or ".")
+            if action.tool == "apply_patch" and not readonly:
+                return apply_patch(root, action.patch)
         except ToolError as exc:
             return f"error: {exc}"
-        return f"error: unknown tool {name}"
+        return f"error: tool {action.tool} is not available"
 
     def run(self, task: TaskSpec, cwd: Path, readonly: bool, resume: str | None) -> AgentResult:
-        """Loop model calls and tool results until `finish`, the turn cap or the deadline."""
+        """Loop model turns and tool results until `finish`, the turn cap or the deadline."""
         start = time.monotonic()
-        messages: list[dict[str, Any]] = [{"role": "user", "content": common.build_prompt(task)}]
-        tools = _tool_schemas(readonly)
+        action_cls = _ReadOnlyAction if readonly else _Action
+        schema = action_schema(readonly)
+        messages: list[Message] = [
+            {"role": "system", "content": _PROTOCOL},
+            {"role": "user", "content": common.build_prompt(task)},
+        ]
         tokens = [0, 0]
         error: ErrorKind = "none"
         note = ""
-        final: Any = None
+        final: dict[str, Any] | None = None
         for _ in range(self._max_turns):
-            remaining = task.timeout_s - (time.monotonic() - start)
-            if remaining <= 0:
+            if time.monotonic() - start >= task.timeout_s:
                 error, note = "timeout", "deadline reached"
                 break
-            body = {
-                "model": self._model,
-                "messages": messages,
-                "tools": tools,
-                "reasoning_effort": self._effort,
-            }
             try:
-                resp = self._client.post(
-                    f"{self._base_url}/chat/completions", json=body, timeout=remaining
+                reply = self._client.chat(
+                    messages, effort=self._effort, schema=schema, cancel=self._cancel
                 )
-            except httpx.TimeoutException:
-                error, note = "timeout", "model call timed out"
+            except LocalClientError as exc:
+                note = str(exc)
+                error = "timeout" if "timed out" in note else common.classify_error(1, note)
                 break
-            except httpx.HTTPError as exc:
-                error, note = "crash", f"local server unreachable: {exc}"
+            if reply.usage is not None:
+                tokens[0] += reply.usage.prompt_tokens
+                tokens[1] += reply.usage.completion_tokens
+            messages.append({"role": "assistant", "content": reply.text})
+            try:
+                action = action_cls.model_validate_json(reply.text)
+            except ValidationError as exc:
+                messages.append({"role": "user", "content": f"Invalid action: {exc.errors()[:2]}"})
+                continue
+            if action.tool == "finish":
+                final = action.model_dump(
+                    include={"status", "summary", "files_changed", "followups"}
+                )
                 break
-            if not resp.is_success:
-                error = common.classify_error(1, f"{resp.status_code} {resp.text}", False)
-                note = f"HTTP {resp.status_code}: {resp.text[:200]}"
-                break
-            payload = resp.json()
-            usage = payload.get("usage") or {}
-            tokens[0] += int(usage.get("prompt_tokens") or 0)
-            tokens[1] += int(usage.get("completion_tokens") or 0)
-            message = payload["choices"][0]["message"]
-            calls = message.get("tool_calls") or []
-            if not calls:
-                final = message.get("content") or ""
-                break
+            output = self._dispatch(cwd, action, readonly)
             messages.append(
-                {"role": "assistant", "content": message.get("content"), "tool_calls": calls}
+                {
+                    "role": "user",
+                    "content": f"Result of {action.tool}:\n{output[:_MAX_TOOL_OUTPUT]}",
+                }
             )
-            finished = False
-            for call in calls:
-                fname = call["function"]["name"]
-                try:
-                    args = json.loads(call["function"].get("arguments") or "{}")
-                except json.JSONDecodeError:
-                    args = {}
-                if fname == "finish":
-                    final, finished = args, True
-                    output = "done"
-                else:
-                    output = self._dispatch(cwd, fname, args, readonly)
-                messages.append(
-                    {
-                        "role": "tool",
-                        "tool_call_id": call["id"],
-                        "content": output[:_MAX_TOOL_OUTPUT],
-                    }
-                )
-            if finished:
-                break
         else:
             error, note = "crash", f"no result after {self._max_turns} turns"
-        duration = time.monotonic() - start
         proc = common.ProcessOutput(
-            0 if error == "none" else 1, "", note, duration, error == "timeout"
+            0 if error == "none" else 1, "", note, time.monotonic() - start, error == "timeout"
         )
-        raw_path = res.save_run(self._runs_dir, task.id, ["builtin_local", self._model], proc)
+        raw_path = res.save_run(
+            self._runs_dir, task.id, ["builtin_local", self._client.model], proc
+        )
         (raw_path / "messages.json").write_text(
             common.redact(json.dumps(messages)), encoding="utf-8"
         )
@@ -262,7 +268,7 @@ class BuiltinLocalAdapter:
             proc=proc,
             parsed=res.parse_worker_result(final),
             error_kind=error,
-            fallback_text=note or (final if isinstance(final, str) else ""),
+            fallback_text=note,
             cwd=cwd,
             raw_path=raw_path,
             session_id=None,
