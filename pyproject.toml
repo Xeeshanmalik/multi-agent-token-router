@@ -31,6 +31,9 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/agentstack"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"data" = "agentstack/data"  # models.yaml, profiles.yaml (read by agentstack.models)
+
 [tool.ruff]
 line-length = 100
 target-version = "py312"

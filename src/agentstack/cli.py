@@ -11,7 +11,7 @@ import typer
 from rich.console import Console
 
 from agentstack import __version__
-from agentstack.config import EngineName, GpuMode
+from agentstack.commands import backend
 from agentstack.contracts import AGENT_NAMES, AgentName
 
 EXIT_NOT_IMPLEMENTED = 3
@@ -22,13 +22,10 @@ app = typer.Typer(
     no_args_is_help=True,
     add_completion=False,
 )
-daemon_app = typer.Typer(help="Manage the always-on local model daemon (launchd / systemd --user).")
-app.add_typer(daemon_app, name="daemon")
+app.add_typer(backend.app)  # up, down, doctor and the daemon sub-app (M1)
 
 _err = Console(stderr=True)
 
-GpuOpt = Annotated[GpuMode | None, typer.Option("--gpu", help="Accelerator: auto|mlx|cuda|none.")]
-EngineOpt = Annotated[EngineName | None, typer.Option("--engine", help="Inference engine.")]
 PathArg = Annotated[Path, typer.Argument(help="Repository path.")]
 
 
@@ -69,58 +66,9 @@ def main(
 
 
 @app.command()
-def doctor(
-    smoke: Annotated[
-        bool, typer.Option(help="Run one tiny task per agent (costs tokens).")
-    ] = False,
-    bench: Annotated[
-        bool, typer.Option(help="Measure local tok/s and classifier latency.")
-    ] = False,
-) -> None:
-    """Report hardware, engines and agent CLIs, and recommend a profile."""
-    _not_yet("doctor", "M1 (--smoke in M2)")
-
-
-@app.command()
 def init(path: PathArg = Path(".")) -> None:
     """Set up a repository: agentstack.yaml, AGENTS.md, .mcp.json, .agentstack/."""
     _not_yet("init", "M5")
-
-
-@app.command()
-def up(
-    gpu: GpuOpt = None,
-    engine: EngineOpt = None,
-    detach: Annotated[bool, typer.Option(help="Don't open the Director shell.")] = False,
-) -> None:
-    """Ensure the local model server is running, then open the Director shell."""
-    _not_yet("up", "M1")
-
-
-@app.command()
-def down(
-    daemon: Annotated[bool, typer.Option(help="Also stop an installed daemon.")] = False,
-) -> None:
-    """Stop a backend started by `up`."""
-    _not_yet("down", "M1")
-
-
-@daemon_app.command("install")
-def daemon_install(gpu: GpuOpt = None) -> None:
-    """Install and load the model daemon bound to 127.0.0.1:8000."""
-    _not_yet("daemon install", "M1")
-
-
-@daemon_app.command("uninstall")
-def daemon_uninstall() -> None:
-    """Unload and remove the model daemon."""
-    _not_yet("daemon uninstall", "M1")
-
-
-@daemon_app.command("status")
-def daemon_status(gpu: GpuOpt = None) -> None:
-    """Show whether the model daemon is installed and healthy."""
-    _not_yet("daemon status", "M1")
 
 
 @app.command("open")
