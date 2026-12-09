@@ -1,5 +1,8 @@
+import importlib.util
+import sys
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -19,8 +22,20 @@ from agentstack.llm.local_client import (
     resolve_concurrency,
 )
 
-from ..fixtures.fake_openai_server import FakeOpenAIServer
 
+def _load_fake_server() -> Any:
+    """Load tests/fixtures/fake_openai_server.py by path, so no `tests` package is needed."""
+    path = Path(__file__).resolve().parents[1] / "fixtures" / "fake_openai_server.py"
+    spec = importlib.util.spec_from_file_location("fake_openai_server", path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["fake_openai_server"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+FakeOpenAIServer = _load_fake_server().FakeOpenAIServer
 MSG = [{"role": "user", "content": "hi"}]
 
 
