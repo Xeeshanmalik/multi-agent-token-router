@@ -154,20 +154,19 @@ def read_file(
     shown: list[str] = []
     size = 0
     number = first
+    scan_footer = f"\n[file is larger than {_MAX_SCAN_BYTES} bytes; later lines are not readable]"
+    reserve = len(f"\n[truncated: call read_file again with start={len(lines) + 1}]")
+    budget = _MAX_TOOL_OUTPUT - max(reserve, len(scan_footer) if oversize else 0)
     for number, line in enumerate(lines[first - 1 : end], first):
         text = f"{number}: {line[:_MAX_LINE_CHARS]}"
-        if size + len(text) > _MAX_TOOL_OUTPUT:
-            return _clip_output(
-                "\n".join(shown), f"\n[truncated: call read_file again with start={number}]"
-            )
+        needed = len(text) + bool(shown)
+        if size + needed > budget:
+            return "\n".join(shown) + f"\n[truncated: call read_file again with start={number}]"
         shown.append(text)
-        size += len(text) + 1
+        size += needed
     if oversize and (end is None or end > len(lines)):
-        return _clip_output(
-            "\n".join(shown),
-            f"\n[file is larger than {_MAX_SCAN_BYTES} bytes; later lines are not readable]",
-        )
-    return _clip_output("\n".join(shown))
+        return "\n".join(shown) + scan_footer
+    return "\n".join(shown)
 
 
 def search(root: Path, pattern: str, path: str = ".", deadline: float | None = None) -> str:

@@ -512,6 +512,20 @@ def test_read_continuation_notice_reaches_the_next_model_turn(repo: Path) -> Non
     assert output.endswith("]")
 
 
+def test_read_continuation_preserves_every_whole_line(repo: Path) -> None:
+    (repo / "page.txt").write_text(("x" * 1995 + "\n") * 5)
+    first = read_file(repo, "page.txt")
+    assert first.endswith("[truncated: call read_file again with start=4]")
+    second = read_file(repo, "page.txt", start=4)
+    displayed = [
+        line
+        for page in (first, second)
+        for line in page.splitlines()
+        if line.partition(": ")[0].isdecimal()
+    ]
+    assert displayed == [f"{number}: " + "x" * 1995 for number in range(1, 6)]
+
+
 def test_a_task_deadline_hit_inside_a_tool_ends_the_run_as_a_timeout(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

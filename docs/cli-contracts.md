@@ -139,7 +139,14 @@ this file, not against BUILD_PROMPT §2.
 - Daemons require automatic model weights to be cached via `agentstack up` before installation;
   they are not installed with persistent permission to fetch future model revisions.
 - LocalClient checks raw HTTP chunks before decompression or SSE line buffering, including
-  partial lines and error bodies. Bounded tools clean up their process group on interruption,
+  partial lines and error bodies. An interruptible reader also enforces the caller's deadline
+  while raw I/O blocks. HTTPX 0.29.0's documented
+  [trace extension](https://www.python-httpx.org/advanced/extensions/#trace) exposes each new
+  connection's stream/socket; cancellation shuts down that owned socket, and the FIFO permit
+  is released by the reader after cleanup. `Connection: close` prevents cross-call socket reuse.
+  User streaming callbacks remain on the caller's thread. Custom transports which ignore
+  cancellation keep their permit until their read exits, without blocking the caller.
+  Bounded tools clean up their process group on interruption,
   and preserve truncation/continuation notices within the output cap.
 - Malformed CLI usage, session and cost metadata remain unknown. Plain stdout auth/rate-limit
   failures are classified before result assembly; malformed metadata cannot mask the failure.

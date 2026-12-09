@@ -1,12 +1,11 @@
 """OpenAI-compatible client for the local model server (§5.3).
 
-Synchronous `httpx`, streaming under the hood so a call can be cancelled between chunks.
+Synchronous API over an interruptible HTTP reader; cancellation also wakes blocked socket reads.
 Calls share a FIFO concurrency gate (`local.max_concurrency`), carry a timeout, retry transient
 failures, ask for JSON-schema output when given a schema, and capture token usage. The
 `reasoning_effort` field is set on every call through a per-backend mapper.
 """
 
-import json
 import threading
 import time
 from collections import deque
@@ -17,7 +16,8 @@ import httpx
 from pydantic import BaseModel, ValidationError
 
 from agentstack.config import ReasoningEffort
-from agentstack.llm._stream_guard import GuardedStream
+from agentstack.llm._interruptible import CallControl, run_interruptible
+from agentstack.llm._stream_guard import GuardedStream, parse_sse
 
 T = TypeVar("T", bound=BaseModel)
 ReasoningMapper = Callable[[str], dict[str, Any]]
@@ -202,10 +202,12 @@ class LocalClient:
             if deadline is not None and _now() >= deadline:
                 raise DeadlineExceededError(str(exc)) from exc
             raise
-        try:
-            return self._with_retries(body, on_delta, cancel, deadline)
-        finally:
-            self._gate.release()
+        return run_interruptible(
+            lambda control: self._with_retries(body, control.emit, cancel, deadline, control),
+            lambda control: _wait_budget(control, cancel, deadline),
+            self._gate.release,
+            on_delta,
+        )
 
     def chat_json(
         self,
@@ -240,12 +242,14 @@ class LocalClient:
         on_delta: Callable[[str], None] | None,
         cancel: CancelToken | None,
         deadline: float | None,
+        control: CallControl[ChatResult],
     ) -> ChatResult:
         for attempt in range(self._retries + 1):
+            control.check()
             _guard(cancel, deadline)
             started = _now()
             try:
-                return self._stream_once(body, on_delta, cancel, started, deadline)
+                return self._stream_once(body, on_delta, cancel, started, deadline, control)
             except _RetryableError as exc:
                 if attempt == self._retries:
                     raise LocalClientError(f"local model unavailable: {exc}") from exc
@@ -254,7 +258,10 @@ class LocalClient:
                     raise DeadlineExceededError(
                         f"local model call timed out: deadline reached while retrying ({exc})"
                     ) from exc
-                self._sleep(delay)
+                if self._sleep is time.sleep:
+                    control.pause(delay)
+                else:
+                    self._sleep(delay)
         raise AssertionError("unreachable")  # pragma: no cover
 
     def _stream_once(
@@ -264,18 +271,17 @@ class LocalClient:
         cancel: CancelToken | None,
         started: float,
         deadline: float | None,
+        control: CallControl[ChatResult],
     ) -> ChatResult:
         limit = started + self._timeout_s
         if deadline is not None and deadline < limit:
             limit = deadline
         bound_by_deadline = deadline is not None and limit >= deadline
         timed_out = DeadlineExceededError if bound_by_deadline else LocalClientError
+        control.begin(limit)
 
         def check_receive() -> None:
-            if cancel is not None and cancel.is_set():
-                raise CancelledError("cancelled while running")
-            if _now() >= limit:
-                raise timed_out("local model call timed out")
+            control.check()
 
         parts: list[str] = []
         usage: Usage | None = None
@@ -284,7 +290,14 @@ class LocalClient:
         try:
             remaining = max(limit - _now(), 0.001)  # a silent server cannot outlast the limit
             timeout = httpx.Timeout(remaining, connect=min(5.0, remaining))
-            with self._http.stream("POST", "/chat/completions", json=body, timeout=timeout) as resp:
+            with self._http.stream(
+                "POST",
+                "/chat/completions",
+                json=body,
+                timeout=timeout,
+                headers={"Connection": "close"},
+                extensions={"trace": control.trace},
+            ) as resp:
                 check_receive()
                 resp.stream = GuardedStream(resp.stream, check_receive)
                 if resp.status_code in RETRY_STATUSES:
@@ -294,7 +307,7 @@ class LocalClient:
                     raise LocalClientError(f"HTTP {resp.status_code}: {detail}")
                 for line in resp.iter_lines():
                     check_receive()
-                    chunk = _parse_sse(line)
+                    chunk = parse_sse(line)
                     if chunk is None:
                         continue
                     if (u := chunk.get("usage")) is not None:
@@ -315,6 +328,8 @@ class LocalClient:
             if parts:
                 raise LocalClientError(f"connection lost mid-response: {exc}") from exc
             raise _RetryableError(str(exc)) from exc
+        finally:
+            control.end()
         return ChatResult(
             text="".join(parts),
             usage=usage,
@@ -336,21 +351,23 @@ def _guard(cancel: CancelToken | None, deadline: float | None) -> None:
         raise DeadlineExceededError("local model call timed out: deadline reached before sending")
 
 
+def _wait_budget(
+    control: CallControl[ChatResult], cancel: CancelToken | None, deadline: float | None
+) -> float:
+    if control.stopped.is_set() or (cancel is not None and cancel.is_set()):
+        raise CancelledError("cancelled while running")
+    remaining = deadline - _now() if deadline is not None else float("inf")
+    if remaining <= 0:
+        raise DeadlineExceededError("local model call timed out: deadline reached")
+    limit = control.limit
+    request_remaining = limit - _now() if limit is not None else float("inf")
+    if request_remaining <= 0:
+        raise LocalClientError("local model call timed out")
+    return min(0.01, remaining, request_remaining)
+
+
 class _RetryableError(Exception):
     """Internal: a failure worth retrying before any output was received."""
-
-
-def _parse_sse(line: str) -> dict[str, Any] | None:
-    if not line.startswith("data:"):
-        return None
-    payload = line.removeprefix("data:").strip()
-    if not payload or payload == "[DONE]":
-        return None
-    try:
-        data = json.loads(payload)
-    except ValueError:
-        return None
-    return data if isinstance(data, dict) else None
 
 
 def probe_reasoning(

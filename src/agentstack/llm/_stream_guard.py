@@ -1,8 +1,24 @@
 """Check cancellation and time limits before HTTP decoding can buffer partial SSE lines."""
 
+import json
 from collections.abc import Callable, Iterator
+from typing import Any
 
 import httpx
+
+
+def parse_sse(line: str) -> dict[str, Any] | None:
+    """Decode one SSE data object, ignoring terminal markers and non-data lines."""
+    if not line.startswith("data:"):
+        return None
+    payload = line.removeprefix("data:").strip()
+    if not payload or payload == "[DONE]":
+        return None
+    try:
+        data = json.loads(payload)
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
 
 
 class GuardedStream(httpx.SyncByteStream):

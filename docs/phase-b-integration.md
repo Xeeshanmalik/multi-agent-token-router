@@ -42,20 +42,28 @@ The review of `d735da0` identified six blockers; all are addressed in this workt
 | Finding | Correction | Regression coverage |
 |---|---|---|
 | Partial vLLM cache bypasses consent | Validate selected `refs/main` snapshot and every indexed shard; default to offline Hub access and disallow implicit Docker pulls; daemons require cached model weights | Partial/complete sharded snapshots, stale snapshots, explicit consent, offline defaults and daemon refusal |
-| Partial SSE lines hide timeouts/cancellation | Check raw chunks before decoding and line buffering, including error bodies | Deterministic trickling streams, deadline and cancellation before newline |
+| Partial SSE lines hide timeouts/cancellation | Interruptible HTTP reader bounds the caller while raw reads block; abort the owned socket; also guard raw chunks before decoding | Trickling and blocked streams, silent-socket cancellation, FIFO ownership and callback thread affinity |
 | Tool subprocess survives interruption | Kill/reap its process group on exceptions, including Ctrl-C, while preserving the original exception | Interrupted polling invokes cleanup for KeyboardInterrupt and RuntimeError |
 | Malformed CLI metadata escapes result assembly | Validate usage, item, session and cost metadata; retain unknown totals when any Codex turn is malformed | Malformed containers/counts/session/cost fields and mixed valid/invalid turns |
 | Stdout-only errors lose their classification | Include stdout/final-message diagnostics when classifying failures | Plain stdout 401 and 429 failures for both Claude and Codex |
-| Tool-output slice removes truncation footers | Reserve footer space inside the output budget | Next model turn retains both search truncation and read continuation notices |
+| Tool-output slice removes truncation footers | Reserve footer space before adding whole lines | Notices reach the next turn; continuation reproduces every displayed line without gaps |
 
-The corrected source is prepared for read-only re-review. No source or test assertions were
-weakened to obtain a pass, and all new tests use mocks or the fake OpenAI server.
+The re-review of `1e63a10` confirmed the original six reproducers passed and found two related
+issues: a blocked raw read could delay the caller, and footer insertion could clip a line
+while suggesting the next line. Both are now corrected. The reader retains its FIFO permit
+until I/O cleanup completes, even for a custom transport which ignores cancellation. Real
+connections use HTTPX's trace extension to wake their socket; `Connection: close` ensures
+aborting one call cannot close a connection reused by another. User callbacks stay on the
+caller thread. The reviewer-style 100 ms deadline reproducer returned in 100.8 ms locally.
+
+The source is prepared for final read-only re-review. No source or test assertions were
+weakened to obtain a pass; new tests use mocks or the fake OpenAI server.
 
 ## Verification of the combined code and review fixes
 
 - Initial combined source commit: `9165287` (376 tests passed before the final review).
-- Ruff formatting and lint: passed. Strict mypy: passed for all 35 source files.
-- Full offline pytest with all six review fixes: **400 passed in 31.63 seconds**.
+- Ruff formatting and lint: passed. Strict mypy: passed for all 36 source files.
+- Full offline pytest with all review fixes: **405 passed in 31.00 seconds**.
   This includes B3's final-output-size truncation regressions, B2's artifact-redaction and
   differing-cwd tests, and the new review regressions above. The fake OpenAI server
   used the approved loopback test permission; application sandbox settings were unchanged.
