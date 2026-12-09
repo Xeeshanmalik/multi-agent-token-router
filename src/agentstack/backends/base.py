@@ -67,6 +67,7 @@ class BackendBase(ABC):
 
     name: str
     pull_after_start = False  # True when downloads need the server running (Ollama)
+    model_download_allowed = False  # set only after consent for an automatic model download
 
     def __init__(self, ref: str, state_dir: Path = Path(".agentstack"), download_gb: float = 0.0):
         self.ref = ref

@@ -35,16 +35,33 @@ Existing callers remain valid. B3 passes the same `started + task.timeout_s` dea
 every turn and also bounds tool execution by the remaining time. These are client methods,
 so no shared contract changes are needed.
 
-## Verification of the combined code
+## Final-review fixes
 
-- Verified source commit: `9165287` (B2 plus the merged B1/B3 fixes).
-- Ruff formatting and lint: passed. Strict mypy: passed for all 34 source files.
-- Full offline pytest: **376 passed in 31.91 seconds**, including B3's final-output-size
-  truncation regressions and B2's artifact-redaction/differing-cwd tests. The fake OpenAI server
+The review of `d735da0` identified six blockers; all are addressed in this worktree:
+
+| Finding | Correction | Regression coverage |
+|---|---|---|
+| Partial vLLM cache bypasses consent | Validate selected `refs/main` snapshot and every indexed shard; default to offline Hub access and disallow implicit Docker pulls; daemons require cached model weights | Partial/complete sharded snapshots, stale snapshots, explicit consent, offline defaults and daemon refusal |
+| Partial SSE lines hide timeouts/cancellation | Check raw chunks before decoding and line buffering, including error bodies | Deterministic trickling streams, deadline and cancellation before newline |
+| Tool subprocess survives interruption | Kill/reap its process group on exceptions, including Ctrl-C, while preserving the original exception | Interrupted polling invokes cleanup for KeyboardInterrupt and RuntimeError |
+| Malformed CLI metadata escapes result assembly | Validate usage, item, session and cost metadata; retain unknown totals when any Codex turn is malformed | Malformed containers/counts/session/cost fields and mixed valid/invalid turns |
+| Stdout-only errors lose their classification | Include stdout/final-message diagnostics when classifying failures | Plain stdout 401 and 429 failures for both Claude and Codex |
+| Tool-output slice removes truncation footers | Reserve footer space inside the output budget | Next model turn retains both search truncation and read continuation notices |
+
+The corrected source is prepared for read-only re-review. No source or test assertions were
+weakened to obtain a pass, and all new tests use mocks or the fake OpenAI server.
+
+## Verification of the combined code and review fixes
+
+- Initial combined source commit: `9165287` (376 tests passed before the final review).
+- Ruff formatting and lint: passed. Strict mypy: passed for all 35 source files.
+- Full offline pytest with all six review fixes: **400 passed in 31.63 seconds**.
+  This includes B3's final-output-size truncation regressions, B2's artifact-redaction and
+  differing-cwd tests, and the new review regressions above. The fake OpenAI server
   used the approved loopback test permission; application sandbox settings were unchanged.
 - Built and installed the combined wheel offline into an isolated target directory. From
   outside the repository, verified packaged registry/profiles, prices, known/unknown model
-  estimates, CLI imports and missing-binary availability checks.
+  estimates, CLI imports, the raw stream guard and download-safe vLLM defaults.
 - `git diff --check` passed. Shared contracts and telemetry DDL are unchanged from the
   initial Phase B integration base `dcf19ed`.
 - Final review scope is `dcf19ed..HEAD`, including interactions between the shared changes,

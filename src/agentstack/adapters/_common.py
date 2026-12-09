@@ -16,6 +16,7 @@
 
 import contextlib
 import json
+import math
 import os
 import re
 import signal
@@ -245,6 +246,37 @@ def extract_worker_result(text: str) -> WorkerResult | None:
 
 
 # ---------------------------------------------------------------------------- cost
+
+
+def as_mapping(value: object) -> dict[str, Any]:
+    """Return a CLI metadata mapping, or an empty mapping for malformed containers."""
+    return value if isinstance(value, dict) else {}
+
+
+def token_count(value: object) -> int | None:
+    """Return a reported non-negative integer; malformed counts remain unknown."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def token_sum(data: dict[str, Any], *keys: str) -> int | None:
+    """Sum known token fields, preserving unknown metadata rather than inventing zero usage."""
+    if not any(key in data for key in keys):
+        return None
+    counts = [token_count(data.get(key, 0)) for key in keys]
+    if any(count is None for count in counts):
+        return None
+    return sum(count for count in counts if count is not None)
+
+
+def reported_cost(value: object) -> float | None:
+    """Accept only a finite, non-negative numeric USD amount from CLI metadata."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        amount = float(value)
+    except OverflowError:
+        return None
+    return amount if math.isfinite(amount) and amount >= 0 else None
 
 
 def estimate_cost(

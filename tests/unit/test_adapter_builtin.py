@@ -411,6 +411,23 @@ def test_run_bounded_reports_the_task_deadline_not_the_tool_limit(repo: Path) ->
     assert time.monotonic() - started < 5
 
 
+@pytest.mark.parametrize("error", [KeyboardInterrupt, RuntimeError])
+def test_run_bounded_cleans_up_group_when_polling_is_interrupted(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, error: type[BaseException]
+) -> None:
+    class Interrupted:
+        def poll(self) -> None:
+            raise error()
+
+    process = Interrupted()
+    cleaned: list[object] = []
+    monkeypatch.setattr(builtin_local.subprocess, "Popen", lambda *_a, **_kw: process)
+    monkeypatch.setattr(builtin_local, "_kill", cleaned.append)
+    with pytest.raises(error):
+        builtin_local._run_bounded(["unused"], repo, None, 1000)
+    assert cleaned == [process]
+
+
 PAST_DEADLINE_CALLS: dict[str, Callable[[Path, float], str]] = {
     "read_file": lambda root, past: read_file(root, "a.py", deadline=past),
     "search": lambda root, past: search(root, "x", deadline=past),
@@ -472,6 +489,27 @@ def test_a_client_deadline_error_ends_the_run_as_a_timeout(repo: Path) -> None:
     result = stub_adapter(repo, client).run(TASK, repo, False, None)
     assert result.error_kind == "timeout"
     assert result.ok is False
+
+
+def test_search_truncation_notice_reaches_the_next_model_turn(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(builtin_local.shutil, "which", lambda _n: "/bin/rg")
+    monkeypatch.setattr(builtin_local, "_run_bounded", lambda *_a: (0, "x" * 8000, "", True))
+    client = StubClient([action_text("search", pattern="x"), action_text("finish")])
+    stub_adapter(repo, client).run(TASK, repo, True, None)
+    output = client.calls[1]["messages"][-1]["content"]
+    assert output.endswith("[output truncated]")
+    assert len(output.removeprefix("Result of search:\n")) <= builtin_local._MAX_TOOL_OUTPUT
+
+
+def test_read_continuation_notice_reaches_the_next_model_turn(repo: Path) -> None:
+    (repo / "long.txt").write_text("one line " * 80 + "\n" + ("x" * 500 + "\n") * 50)
+    client = StubClient([action_text("read_file", path="long.txt"), action_text("finish")])
+    stub_adapter(repo, client).run(TASK, repo, True, None)
+    output = client.calls[1]["messages"][-1]["content"]
+    assert "[truncated: call read_file again with start=" in output
+    assert output.endswith("]")
 
 
 def test_a_task_deadline_hit_inside_a_tool_ends_the_run_as_a_timeout(

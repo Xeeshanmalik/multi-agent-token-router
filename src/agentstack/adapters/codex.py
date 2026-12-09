@@ -22,6 +22,7 @@ class _Events:
     cached_in: int = 0
     last_message: str = ""
     errors: list[str] = field(default_factory=list)
+    usage_invalid: bool = False
 
 
 def parse_events(stdout: str) -> _Events:
@@ -36,18 +37,27 @@ def parse_events(stdout: str) -> _Events:
             continue
         kind = str(event.get("type", ""))
         if kind == "thread.started":
-            ev.session_id = event.get("thread_id")
+            session = event.get("thread_id")
+            ev.session_id = session if isinstance(session, str) else None
         elif kind == "turn.completed":
-            usage = event.get("usage") or {}
-            ev.tokens_in = (ev.tokens_in or 0) + int(usage.get("input_tokens") or 0)
-            ev.tokens_out = (ev.tokens_out or 0) + int(usage.get("output_tokens") or 0)
-            ev.cached_in += int(usage.get("cached_input_tokens") or 0)
+            usage = common.as_mapping(event.get("usage"))
+            tin = common.token_count(usage.get("input_tokens"))
+            tout = common.token_count(usage.get("output_tokens"))
+            cached = common.token_count(usage.get("cached_input_tokens", 0))
+            if ev.usage_invalid or tin is None or tout is None or cached is None:
+                ev.usage_invalid = True
+                ev.tokens_in = ev.tokens_out = None
+                ev.cached_in = 0
+                continue
+            ev.tokens_in = (ev.tokens_in or 0) + tin
+            ev.tokens_out = (ev.tokens_out or 0) + tout
+            ev.cached_in += cached
         elif kind in ("turn.failed", "error"):
             err: Any = event.get("error")
             message = err.get("message") if isinstance(err, dict) else event.get("message")
             ev.errors.append(str(message or err or kind))
         elif kind == "item.completed":
-            item = event.get("item") or {}
+            item = common.as_mapping(event.get("item"))
             if item.get("type") == "agent_message" and isinstance(item.get("text"), str):
                 ev.last_message = item["text"]
     return ev
@@ -128,7 +138,9 @@ class CodexAdapter:
         ev = parse_events(out.stdout)
         message = message or ev.last_message
         error: ErrorKind = common.classify_error(
-            out.returncode, "\n".join([out.stderr, *ev.errors]), out.timed_out
+            out.returncode,
+            "\n".join([out.stderr, *ev.errors, message or out.stdout]),
+            out.timed_out,
         )
         if error == "none" and ev.errors:
             error = common.classify_error(1, "\n".join(ev.errors))

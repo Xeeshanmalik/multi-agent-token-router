@@ -17,6 +17,7 @@ import httpx
 from pydantic import BaseModel, ValidationError
 
 from agentstack.config import ReasoningEffort
+from agentstack.llm._stream_guard import GuardedStream
 
 T = TypeVar("T", bound=BaseModel)
 ReasoningMapper = Callable[[str], dict[str, Any]]
@@ -269,6 +270,13 @@ class LocalClient:
             limit = deadline
         bound_by_deadline = deadline is not None and limit >= deadline
         timed_out = DeadlineExceededError if bound_by_deadline else LocalClientError
+
+        def check_receive() -> None:
+            if cancel is not None and cancel.is_set():
+                raise CancelledError("cancelled while running")
+            if _now() >= limit:
+                raise timed_out("local model call timed out")
+
         parts: list[str] = []
         usage: Usage | None = None
         finish: str | None = None
@@ -277,16 +285,15 @@ class LocalClient:
             remaining = max(limit - _now(), 0.001)  # a silent server cannot outlast the limit
             timeout = httpx.Timeout(remaining, connect=min(5.0, remaining))
             with self._http.stream("POST", "/chat/completions", json=body, timeout=timeout) as resp:
+                check_receive()
+                resp.stream = GuardedStream(resp.stream, check_receive)
                 if resp.status_code in RETRY_STATUSES:
                     raise _RetryableError(f"HTTP {resp.status_code}")
                 if resp.status_code >= 400:
                     detail = resp.read().decode(errors="replace")[:300]
                     raise LocalClientError(f"HTTP {resp.status_code}: {detail}")
                 for line in resp.iter_lines():
-                    if cancel is not None and cancel.is_set():
-                        raise CancelledError("cancelled while running")
-                    if _now() > limit:
-                        raise timed_out("local model call timed out")
+                    check_receive()
                     chunk = _parse_sse(line)
                     if chunk is None:
                         continue

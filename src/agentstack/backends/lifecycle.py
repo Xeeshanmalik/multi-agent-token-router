@@ -35,11 +35,18 @@ def ensure_up(
                 "port 8000 is in use by another process; stop it or free the port "
                 "(a Homebrew `ollama serve` on 11434 is fine)"
             )
-        _fetch(backend.pending_downloads() if not backend.pull_after_start else [], consent, yes)
+        prepare_downloads(
+            backend,
+            backend.pending_downloads() if not backend.pull_after_start else [],
+            consent,
+            yes,
+        )
         backend.start()
         console.print(f"Started {backend.name}; log: {backend.log_path}")
     _wait_server(backend, ready_timeout_s)
-    _fetch(backend.pending_downloads() if backend.pull_after_start else [], consent, yes)
+    prepare_downloads(
+        backend, backend.pending_downloads() if backend.pull_after_start else [], consent, yes
+    )
     if not backend.wait_healthy(ready_timeout_s):
         raise BackendError(f"{backend.model_id()} did not become healthy; see {backend.log_path}")
     console.print(f"[green]Serving {backend.model_id()} at {backend.endpoint()}[/green]")
@@ -56,10 +63,14 @@ def _wait_server(backend: BackendBase, timeout_s: float) -> None:
     raise BackendError(f"{backend.name} did not start listening; see {backend.log_path}")
 
 
-def _fetch(downloads: list[Download], consent: Callable[..., bool], yes: bool) -> None:
-    """Ask consent for each download (showing its size), then run those that have a command."""
+def prepare_downloads(
+    backend: BackendBase, downloads: list[Download], consent: Callable[..., bool], yes: bool
+) -> None:
+    """Approve all downloads before fetching; authorize automatic model fetches explicitly."""
+    backend.model_download_allowed = False
     for item in downloads:
         if not consent(item.description, f"~{item.size_gb:.1f} GB download", yes=yes):
             raise BackendError(f"declined: {item.description}")
     for item in downloads:
         run_download(item)
+    backend.model_download_allowed = any(item.argv is None for item in downloads)

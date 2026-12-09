@@ -38,7 +38,6 @@ _MAX_TOOL_OUTPUT = 8_000  # characters of any tool result sent back to the model
 _MAX_PATCH_BYTES = 200_000
 _TOOL_TIMEOUT_S = 30.0  # per tool call, further capped by the task deadline
 _FORBIDDEN_TOP = ".git"
-_RESULT_FIELDS = {"status", "summary", "files_changed", "followups"}
 
 
 class ToolError(Exception):
@@ -100,28 +99,37 @@ def _run_bounded(
         proc = subprocess.Popen(  # noqa: S603
             argv, cwd=cwd, stdin=stdin, stdout=out, stderr=err, start_new_session=True
         )
-        end = time.monotonic() + limit
-        truncated = False
-        while proc.poll() is None:
-            if os.fstat(out.fileno()).st_size > max_out:
-                truncated = True
-                break
-            if time.monotonic() >= end:
+        try:
+            end = time.monotonic() + limit
+            truncated = False
+            while proc.poll() is None:
+                if os.fstat(out.fileno()).st_size > max_out:
+                    truncated = True
+                    break
+                if time.monotonic() >= end:
+                    if by_deadline:
+                        raise ToolDeadlineError(f"task deadline reached during {argv[0]}")
+                    raise ToolError(f"{argv[0]} timed out after {limit:.0f}s")
+                time.sleep(0.005)
+            if truncated:
                 _kill(proc)
-                if by_deadline:
-                    raise ToolDeadlineError(f"task deadline reached during {argv[0]}")
-                raise ToolError(f"{argv[0]} timed out after {limit:.0f}s")
-            time.sleep(0.005)
-        if truncated:
-            _kill(proc)
-        # The process has exited, so the file size is final. Judge truncation from it, not from
-        # what the polling loop happened to see: a process can finish between two polls.
-        truncated = os.fstat(out.fileno()).st_size > max_out
-        out.seek(0)
-        err.seek(0)
-        stdout = out.read(max_out).decode("utf-8", errors="replace")
-        stderr = err.read(2_000).decode("utf-8", errors="replace")
-        return proc.returncode, stdout, stderr, truncated
+            # The final size also catches a process which finished between polls.
+            truncated = os.fstat(out.fileno()).st_size > max_out
+            out.seek(0)
+            err.seek(0)
+            stdout = out.read(max_out).decode("utf-8", errors="replace")
+            stderr = err.read(2_000).decode("utf-8", errors="replace")
+            return proc.returncode, stdout, stderr, truncated
+        except BaseException:
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                _kill(proc)
+            raise
+
+
+def _clip_output(text: str, footer: str = "") -> str:
+    if not footer and len(text) > _MAX_TOOL_OUTPUT:
+        footer = "\n[output truncated]"
+    return text[: _MAX_TOOL_OUTPUT - len(footer)] + footer
 
 
 def read_file(
@@ -149,12 +157,17 @@ def read_file(
     for number, line in enumerate(lines[first - 1 : end], first):
         text = f"{number}: {line[:_MAX_LINE_CHARS]}"
         if size + len(text) > _MAX_TOOL_OUTPUT:
-            return "\n".join(shown) + f"\n[truncated: call read_file again with start={number}]"
+            return _clip_output(
+                "\n".join(shown), f"\n[truncated: call read_file again with start={number}]"
+            )
         shown.append(text)
         size += len(text) + 1
     if oversize and (end is None or end > len(lines)):
-        shown.append(f"[file is larger than {_MAX_SCAN_BYTES} bytes; later lines are not readable]")
-    return "\n".join(shown)
+        return _clip_output(
+            "\n".join(shown),
+            f"\n[file is larger than {_MAX_SCAN_BYTES} bytes; later lines are not readable]",
+        )
+    return _clip_output("\n".join(shown))
 
 
 def search(root: Path, pattern: str, path: str = ".", deadline: float | None = None) -> str:
@@ -168,7 +181,7 @@ def search(root: Path, pattern: str, path: str = ".", deadline: float | None = N
     code, out, err, truncated = _run_bounded(argv, root, deadline, _MAX_TOOL_OUTPUT)
     if code not in (0, 1) and not truncated:
         raise ToolError(err.strip() or "search failed")
-    return (out or "no matches") + ("\n[output truncated]" if truncated else "")
+    return _clip_output(out or "no matches", "\n[output truncated]" if truncated else "")
 
 
 def _patch_paths(patch: str) -> set[str]:
@@ -365,7 +378,7 @@ class BuiltinLocalAdapter:
             messages.append(
                 {
                     "role": "user",
-                    "content": f"Result of {action.tool}:\n{output[:_MAX_TOOL_OUTPUT]}",
+                    "content": f"Result of {action.tool}:\n{_clip_output(output)}",
                 }
             )
         else:
