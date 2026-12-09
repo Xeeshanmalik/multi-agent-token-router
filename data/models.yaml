@@ -1,0 +1,46 @@
+# Local model registry (BUILD_PROMPT §5.3). One entry per model; one variant per engine.
+# `verified: false` means the ref and the sizes are estimates from the spec, not yet checked
+# against the engine's registry (that check needs network access and the user's consent).
+# `doctor --bench` writes measured values to ~/.agentstack/models.yaml, which overlays this file.
+models:
+  qwen4-35b-a3b:
+    family: qwen4
+    license: Apache-2.0
+    max_context: 1048576
+    tool_calling: true
+    structured_output: true
+    engines:
+      ollama:
+        ref: "qwen4:35b-a3b-nvfp4"
+        quantization: nvfp4
+        est_memory_gb: 35.0  # on-disk size per `ollama list`; resident memory not yet measured
+        download_gb: 35.0
+        verified: true  # tag exists locally (35 GB); never served by agentstack
+      vllm:
+        ref: "Qwen/Qwen4-35B-A3B-FP8"
+        quantization: fp8
+        est_memory_gb: 39.7
+        download_gb: 39.7
+      llamacpp:
+        ref: "Qwen/Qwen4-35B-A3B-GGUF:Q4_K_M"
+        quantization: Q4_K_M
+        est_memory_gb: 24.0
+        download_gb: 21.0
+  qwen35-9b:
+    family: qwen3.5
+    license: Apache-2.0
+    max_context: 262144
+    tool_calling: true
+    structured_output: true
+    engines:
+      ollama:
+        ref: "qwen3.5:9b"
+        quantization: q4
+        est_memory_gb: 7.0
+        download_gb: 7.6
+        verified: true  # pulled and served via Ollama on the M5 Max (2026-12-09); 103 tok/s
+      llamacpp:
+        ref: "Qwen/Qwen3.5-9B-GGUF:Q4_K_M"
+        quantization: Q4_K_M
+        est_memory_gb: 7.0
+        download_gb: 6.0
