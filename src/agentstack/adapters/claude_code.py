@@ -35,15 +35,18 @@ class ClaudeCodeAdapter:
         self.binary = binary
 
     def available(self) -> bool:
-        """True if the binary exists and `claude auth status` exits 0."""
+        """Return False if the binary or its bounded auth-status probe is unavailable."""
         if shutil.which(self.binary) is None:
             return False
-        proc = subprocess.run(  # noqa: S603 - fixed argv, no shell
-            [self.binary, "auth", "status"],
-            capture_output=True,
-            check=False,
-            timeout=30,
-        )
+        try:
+            proc = subprocess.run(  # noqa: S603 - fixed argv, no shell
+                [self.binary, "auth", "status"],
+                capture_output=True,
+                check=False,
+                timeout=30,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return False
         return proc.returncode == 0
 
     def build_argv(self, task: TaskSpec, readonly: bool, resume: str | None) -> list[str]:
@@ -96,10 +99,17 @@ class ClaudeCodeAdapter:
                 worker = common.extract_worker_result(_result_text(data))
             if worker is None:
                 error = "schema"
-        summary = worker.summary if worker else common.truncate_words(_message(data))
+        diagnostic = "\n".join(part for part in (_message(data), out.stderr.strip()) if part)
+        if out.timed_out:
+            diagnostic = f"Claude timed out after {task.timeout_s:g}s.\n{diagnostic}"
+        summary = (
+            worker.summary
+            if worker
+            else (diagnostic or out.stdout.strip() or f"Claude exited with code {out.returncode}.")
+        )
         return AgentResult(
             ok=error == "none" and worker is not None and worker.status != "failed",
-            summary=summary,
+            summary=common.truncate_words(common.redact(summary)),
             files_changed=files,
             followups=worker.followups if worker else [],
             session_id=(data or {}).get("session_id"),

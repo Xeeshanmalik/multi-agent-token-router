@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from agentstack.adapters import claude_code
 from agentstack.adapters.claude_code import ClaudeCodeAdapter
 from agentstack.config import ClaudeAgent
 from agentstack.contracts import Adapter, AgentResult, TaskSpec
@@ -150,3 +151,65 @@ def test_real_success_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     assert result.session_id == "cdfe763d-7847-4a90-9b42-a3b30d0192cf"
     assert (result.tokens_in, result.tokens_out) == (23279, 122)
     assert result.cost_usd == pytest.approx(0.0784344)
+
+
+def test_failure_summary_includes_stderr(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("STUB_STDERR", "permission denied: cannot open task directory")
+    result, _ = _run(tmp_path, monkeypatch, "synthetic_success.json", rc=1)
+    assert result.error_kind == "tool_denied"
+    assert "cannot open task directory" in result.summary
+
+
+def test_missing_binary_produces_failure_diagnostic(tmp_path: Path) -> None:
+    adapter = ClaudeCodeAdapter(ClaudeAgent(), tmp_path / "runs", binary="no-such-claude-xyz")
+    result = adapter.run(TASK, tmp_path, readonly=True, resume=None)
+    assert result.error_kind == "crash"
+    assert "no-such-claude-xyz" in result.summary
+
+
+def test_failure_diagnostic_is_redacted_and_bounded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sensitive = "sk-" + "x" * 24
+    monkeypatch.setenv("STUB_STDERR", f"permission denied: {sensitive} " + "detail " * 200)
+    result, _ = _run(tmp_path, monkeypatch, "synthetic_success.json", rc=1)
+    assert sensitive not in result.summary
+    assert "[REDACTED]" in result.summary
+    assert len(result.summary.split()) <= 150
+
+
+def test_timeout_summary_names_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        claude_code.common,
+        "run_process",
+        lambda *args: claude_code.common.ProcessOutput(-2, "", "", 30, timed_out=True),
+    )
+    result = _adapter(tmp_path).run(TASK, tmp_path, readonly=True, resume=None)
+    assert result.error_kind == "timeout"
+    assert "timed out" in result.summary
+
+
+@pytest.mark.parametrize("rc", [0, 1])
+def test_availability_follows_auth_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rc: int
+) -> None:
+    monkeypatch.setattr(claude_code.shutil, "which", lambda _: "/bin/claude")
+    monkeypatch.setattr(
+        claude_code.subprocess, "run", lambda *args, **kwargs: subprocess.CompletedProcess([], rc)
+    )
+    assert _adapter(tmp_path).available() is (rc == 0)
+
+
+@pytest.mark.parametrize(
+    "error", [OSError("status unavailable"), subprocess.TimeoutExpired("claude auth status", 30)]
+)
+def test_availability_false_when_status_probe_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    monkeypatch.setattr(claude_code.shutil, "which", lambda _: "/bin/claude")
+
+    def unavailable(*args: object, **kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr(claude_code.subprocess, "run", unavailable)
+    assert not _adapter(tmp_path).available()

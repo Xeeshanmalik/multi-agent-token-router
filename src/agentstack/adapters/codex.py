@@ -73,12 +73,15 @@ class CodexAdapter:
         self.binary = binary
 
     def available(self) -> bool:
-        """True if the binary exists and `codex login status` exits 0."""
+        """Return False if the binary or its bounded login-status probe is unavailable."""
         if shutil.which(self.binary) is None:
             return False
-        proc = subprocess.run(  # noqa: S603 - fixed argv, no shell
-            [self.binary, "login", "status"], capture_output=True, check=False, timeout=30
-        )
+        try:
+            proc = subprocess.run(  # noqa: S603 - fixed argv, no shell
+                [self.binary, "login", "status"], capture_output=True, check=False, timeout=30
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return False
         return proc.returncode == 0
 
     def build_argv(
@@ -114,11 +117,16 @@ class CodexAdapter:
         schema_file.write_text(json.dumps(worker_result_json_schema()), encoding="utf-8")
         message_file = run_dir / "last_message.txt"
         argv = self.build_argv(task, readonly, resume, schema_file, message_file)
-        out = common.run_process(argv, cwd, task.timeout_s)
+        try:
+            out = common.run_process(argv, cwd, task.timeout_s)
+        finally:
+            message = _read(message_file)
+            if message_file.is_file():
+                message_file.write_text(common.redact(message), encoding="utf-8")
         common.write_raw(run_dir, out)
         files = common.git_changed_files(cwd)
         ev = parse_events(out.stdout)
-        message = _read(message_file) or ev.last_message
+        message = message or ev.last_message
         error: ErrorKind = common.classify_error(
             out.returncode, "\n".join([out.stderr, *ev.errors]), out.timed_out
         )
@@ -127,9 +135,22 @@ class CodexAdapter:
         worker = common.extract_worker_result(message) if error == "none" else None
         if error == "none" and worker is None:
             error = "schema"
+        diagnostic = "\n".join(part for part in [*ev.errors, out.stderr.strip()] if part)
+        if out.timed_out:
+            diagnostic = f"Codex timed out after {task.timeout_s:g}s.\n{diagnostic}"
+        summary = (
+            worker.summary
+            if worker
+            else (
+                diagnostic
+                or message
+                or out.stdout.strip()
+                or f"Codex exited with code {out.returncode}."
+            )
+        )
         return AgentResult(
             ok=error == "none" and worker is not None and worker.status != "failed",
-            summary=worker.summary if worker else common.truncate_words(message),
+            summary=common.truncate_words(common.redact(summary)),
             files_changed=files,
             followups=worker.followups if worker else [],
             session_id=ev.session_id,
@@ -143,4 +164,4 @@ class CodexAdapter:
 
 
 def _read(path: Path) -> str:
-    return path.read_text(encoding="utf-8") if path.is_file() else ""
+    return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
