@@ -18,7 +18,8 @@ from agentstack.llm.local_client import (
     probe_reasoning,
     resolve_concurrency,
 )
-from tests.fixtures.fake_openai_server import FakeOpenAIServer
+
+from ..fixtures.fake_openai_server import FakeOpenAIServer
 
 MSG = [{"role": "user", "content": "hi"}]
 
