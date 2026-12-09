@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "default_owner": "coordinator",
+  "agents": {
+    "B1": {
+      "branch": "m3/b1-routing",
+      "worktree": "/private/tmp/agentstack-m3-b1",
+      "owned": [
+        "src/agentstack/director/rules.py", "src/agentstack/director/policy.py",
+        "src/agentstack/director/privacy.py", "src/agentstack/director/classifier.py",
+        "src/agentstack/director/routing_*.py", "tests/unit/test_m3_routing_*.py"
+      ]
+    },
+    "B2": {
+      "branch": "m3/b2-runtime",
+      "worktree": "/private/tmp/agentstack-m3-b2",
+      "owned": [
+        "src/agentstack/workspace/**", "src/agentstack/director/budget.py",
+        "src/agentstack/director/budget_*.py", "src/agentstack/director/verify.py",
+        "src/agentstack/director/verify_*.py", "src/agentstack/telemetry/db.py",
+        "src/agentstack/telemetry/db_*.py", "tests/unit/test_m3_storage_*.py",
+        "tests/unit/test_m3_workspace_*.py", "tests/unit/test_m3_budget_*.py",
+        "tests/unit/test_m3_verify_*.py", "tests/integration/test_m3_workspace_*.py"
+      ]
+    },
+    "B3": {
+      "branch": "m3/b3-orchestration",
+      "worktree": "/private/tmp/agentstack-m3-b3",
+      "owned": [
+        "src/agentstack/director/dispatcher.py", "src/agentstack/director/review.py",
+        "src/agentstack/director/orchestrator.py", "src/agentstack/director/task_notes.py",
+        "src/agentstack/director/orchestration_*.py",
+        "tests/unit/test_m3_orchestration_*.py", "tests/integration/test_m3_director_*.py"
+      ]
+    }
+  },
+  "coordinator_reserved": [
+    "src/agentstack/contracts.py", "src/agentstack/_contract_*.py",
+    "src/agentstack/telemetry/schema.sql", "src/agentstack/telemetry/migration*",
+    "src/agentstack/config.py", "src/agentstack/cli.py", "src/agentstack/commands/**",
+    "src/agentstack/director/runtime.py", "src/agentstack/director/__init__.py",
+    "src/agentstack/adapters/**", "src/agentstack/llm/**", "src/agentstack/backends/**",
+    "tests/fixtures/**", "tests/conftest.py", "tests/unit/test_cli.py",
+    "tests/unit/test_contracts.py", "tests/unit/test_m3_contract*.py",
+    "tests/unit/test_m3_migrations.py", "tests/unit/test_m3_ownership_seed.py",
+    "tests/integration/test_m3_cli*.py", "docs/**", "tasks/**", "data/**",
+    "AGENTS.md", "pyproject.toml", "uv.lock", ".github/**"
+  ]
+}

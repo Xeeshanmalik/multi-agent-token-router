@@ -162,6 +162,7 @@ class CodexAdapter:
         )
         return AgentResult(
             ok=error == "none" and worker is not None and worker.status != "failed",
+            worker_status=worker.status if worker else None,
             summary=common.truncate_words(common.redact(summary)),
             files_changed=files,
             followups=worker.followups if worker else [],

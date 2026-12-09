@@ -3,7 +3,7 @@
 -- PRAGMA foreign_keys=ON. Bump user_version together with contracts.TELEMETRY_SCHEMA_VERSION.
 -- Task text is never stored here unless telemetry.store_text is true (only text_hash is).
 
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;
 
 CREATE TABLE IF NOT EXISTS tasks (
     id              TEXT PRIMARY KEY,
@@ -19,7 +19,10 @@ CREATE TABLE IF NOT EXISTS tasks (
     total_cost_usd  REAL NOT NULL DEFAULT 0,
     total_tokens    INTEGER NOT NULL DEFAULT 0,
     escalations     INTEGER NOT NULL DEFAULT 0,
-    duration_s      REAL
+    duration_s      REAL,
+    max_usd         REAL CHECK (max_usd >= 0),
+    cost_unknown    INTEGER NOT NULL DEFAULT 0 CHECK (cost_unknown IN (0, 1)),
+    task_text       TEXT                          -- NULL unless store_text is explicitly enabled
 );
 
 CREATE INDEX IF NOT EXISTS idx_tasks_created ON tasks(created_at);
@@ -50,6 +53,8 @@ CREATE TABLE IF NOT EXISTS attempts (
     verify_passed  INTEGER CHECK (verify_passed IN (0, 1)),
     review_passed  INTEGER CHECK (review_passed IN (0, 1)),
     error_kind     TEXT NOT NULL DEFAULT 'none',    -- contracts.ErrorKind
+    role           TEXT NOT NULL DEFAULT 'worker' CHECK (role IN ('worker', 'review', 'tier0')),
+    worker_status  TEXT CHECK (worker_status IN ('done', 'partial', 'failed')),
     PRIMARY KEY (task_id, n)
 );
 
@@ -71,3 +76,23 @@ CREATE TABLE IF NOT EXISTS budget_ledger (
     calls     INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (day, hour, provider)
 );
+
+CREATE TABLE IF NOT EXISTS budget_reservations (
+    id             TEXT PRIMARY KEY,
+    task_id        TEXT NOT NULL REFERENCES tasks(id),
+    n              INTEGER NOT NULL CHECK (n >= 1),
+    agent          TEXT NOT NULL CHECK (agent IN ('local', 'codex', 'google', 'claude')),
+    role           TEXT NOT NULL CHECK (role IN ('worker', 'review', 'tier0')),
+    day            TEXT NOT NULL,
+    hour           INTEGER NOT NULL CHECK (hour BETWEEN 0 AND 23),
+    reserved_usd   REAL NOT NULL CHECK (reserved_usd >= 0),
+    actual_usd     REAL CHECK (actual_usd >= 0),
+    started        INTEGER NOT NULL DEFAULT 0 CHECK (started IN (0, 1)),
+    status         TEXT NOT NULL DEFAULT 'reserved'
+                   CHECK (status IN ('reserved', 'settled', 'unknown', 'cancelled')),
+    created_at     TEXT NOT NULL,
+    settled_at     TEXT,
+    UNIQUE (task_id, n)
+);
+
+CREATE INDEX IF NOT EXISTS idx_reservations_window ON budget_reservations(day, hour, agent, status);

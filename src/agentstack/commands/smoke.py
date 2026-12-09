@@ -127,7 +127,12 @@ def run_smoke(
                 )
                 try:
                     result = adapter.run(task, repo, readonly=True, resume=None)
-                    passed = result.ok and result.error_kind == "none" and not result.files_changed
+                    passed = (
+                        result.ok
+                        and result.worker_status == "done"
+                        and result.error_kind == "none"
+                        and not result.files_changed
+                    )
                     detail = (
                         f"{result.error_kind}: {result.summary}; raw: {result.raw_path}"
                         if not passed

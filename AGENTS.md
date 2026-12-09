@@ -9,6 +9,9 @@ Spec: `docs/BUILD_PROMPT.md`. Verified CLI flags: `docs/cli-contracts.md`.
 - **Shared interfaces live in `src/agentstack/contracts.py`** (and the telemetry DDL in
   `src/agentstack/telemetry/schema.sql`). Import from there; never redefine these types.
   **Changing either file needs integrator approval.**
+  The integrator also owns `_contract_models.py`, `_contract_ports.py` and telemetry migration
+  files. These are internal declarations behind the same public import surface, not agent
+  extension points. M3 agents must follow `docs/m3-interfaces.md` and their exclusive task files.
 - Commands not built yet exit with code 3 and name the milestone that delivers them.
 - Milestones: `feat(mN): …` commits; stop after each, report and wait for "go".
 

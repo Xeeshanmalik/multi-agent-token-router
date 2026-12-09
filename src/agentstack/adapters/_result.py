@@ -75,6 +75,7 @@ def build_result(
     if error_kind != "none" or parsed is None:
         return AgentResult(
             ok=False,
+            worker_status=parsed.status if parsed else None,
             summary=common.truncate_words(fallback_text) or error_kind,
             files_changed=files_changed,
             followups=[],
@@ -88,6 +89,7 @@ def build_result(
         )
     return AgentResult(
         ok=parsed.status != "failed",
+        worker_status=parsed.status,
         summary=parsed.summary,
         files_changed=files_changed,
         followups=parsed.followups,
