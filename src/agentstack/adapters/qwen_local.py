@@ -14,7 +14,8 @@ from typing import Any
 
 import httpx
 
-from agentstack.adapters import _b3_tmp as common
+from agentstack.adapters import _common as common
+from agentstack.adapters import _result as res
 from agentstack.contracts import AgentResult, TaskSpec, worker_result_json_schema
 
 DEFAULT_BASE_URL = "http://127.0.0.1:8000/v1"
@@ -23,7 +24,7 @@ _LIMIT_EXIT = 55
 
 def _result_document(stdout: str) -> dict[str, Any] | None:
     """Return the final result object from qwen JSON output (an object, or a list of events)."""
-    data = common.load_json_lenient(stdout)
+    data = res.load_json_lenient(stdout)
     if isinstance(data, dict):
         return data
     if isinstance(data, list):
@@ -58,7 +59,7 @@ class QwenLocalAdapter:
         self,
         model: str,
         base_url: str = DEFAULT_BASE_URL,
-        runs_dir: Path = common.DEFAULT_RUNS_DIR,
+        runs_dir: Path = res.DEFAULT_RUNS_DIR,
         max_tool_calls: int = 60,
         client: httpx.Client | None = None,
     ) -> None:
@@ -82,7 +83,7 @@ class QwenLocalAdapter:
         self, task: TaskSpec, cwd: Path, readonly: bool, resume: str | None
     ) -> list[str]:
         """Build the argv; read-only runs use `--approval-mode plan`."""
-        argv = ["qwen", common.build_prompt(task, cwd), "-o", "json"]
+        argv = ["qwen", common.build_prompt(task), "-o", "json"]
         argv += ["--json-schema", json.dumps(worker_result_json_schema())]
         argv += ["--approval-mode", "plan" if readonly else "auto-edit"]
         argv += ["--auth-type", "openai", "--max-tool-calls", str(self._max_tool_calls)]
@@ -101,8 +102,8 @@ class QwenLocalAdapter:
     def run(self, task: TaskSpec, cwd: Path, readonly: bool, resume: str | None) -> AgentResult:
         """Run the task in `cwd` and normalize the outcome."""
         argv = self.build_argv(task, cwd, readonly, resume)
-        proc = common.run_argv(argv, cwd, self._env(), task.timeout_s)
-        raw_path = common.save_raw(self._runs_dir, task.id, argv, proc)
+        proc = common.run_process(argv, cwd, task.timeout_s, self._env())
+        raw_path = res.save_run(self._runs_dir, task.id, argv, proc)
         doc = _result_document(proc.stdout)
         text = proc.stderr
         kind = common.classify_error(proc.returncode, text, proc.timed_out)
@@ -113,12 +114,12 @@ class QwenLocalAdapter:
             fallback = f"qwen stopped at its tool-call or wall-time limit. {fallback}"
         worker = None
         if doc is not None:
-            worker = common.parse_worker_result(doc.get("structured_output"))
+            worker = res.parse_worker_result(doc.get("structured_output"))
             if worker is None:
-                worker = common.parse_worker_result(doc.get("result"))
+                worker = res.parse_worker_result(doc.get("result"))
         tin, tout = _tokens(doc) if doc else (None, None)
         session = doc.get("session_id") if doc else None
-        return common.build_result(
+        return res.build_result(
             proc=proc,
             parsed=worker,
             error_kind=kind,

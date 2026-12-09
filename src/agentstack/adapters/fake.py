@@ -14,7 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from agentstack.adapters._b3_tmp import truncate_words
+from agentstack.adapters._common import truncate_words
 from agentstack.contracts import AgentResult, ErrorKind, TaskSpec
 
 OutcomeKind = Literal[

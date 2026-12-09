@@ -13,7 +13,8 @@ from typing import Any
 
 import httpx
 
-from agentstack.adapters import _b3_tmp as common
+from agentstack.adapters import _common as common
+from agentstack.adapters import _result as res
 from agentstack.config import ReasoningEffort
 from agentstack.contracts import AgentResult, ErrorKind, TaskSpec, worker_result_json_schema
 
@@ -147,7 +148,7 @@ class BuiltinLocalAdapter:
         base_url: str = DEFAULT_BASE_URL,
         reasoning_effort: ReasoningEffort = "low",
         max_turns: int = 20,
-        runs_dir: Path = common.DEFAULT_RUNS_DIR,
+        runs_dir: Path = res.DEFAULT_RUNS_DIR,
         client: httpx.Client | None = None,
     ) -> None:
         self._model = model
@@ -183,9 +184,7 @@ class BuiltinLocalAdapter:
     def run(self, task: TaskSpec, cwd: Path, readonly: bool, resume: str | None) -> AgentResult:
         """Loop model calls and tool results until `finish`, the turn cap or the deadline."""
         start = time.monotonic()
-        messages: list[dict[str, Any]] = [
-            {"role": "user", "content": common.build_prompt(task, cwd)}
-        ]
+        messages: list[dict[str, Any]] = [{"role": "user", "content": common.build_prompt(task)}]
         tools = _tool_schemas(readonly)
         tokens = [0, 0]
         error: ErrorKind = "none"
@@ -252,14 +251,16 @@ class BuiltinLocalAdapter:
         else:
             error, note = "crash", f"no result after {self._max_turns} turns"
         duration = time.monotonic() - start
-        proc = common.ProcResult(
-            0 if error == "none" else 1, "", note, error == "timeout", duration
+        proc = common.ProcessOutput(
+            0 if error == "none" else 1, "", note, duration, error == "timeout"
         )
-        raw_path = common.save_raw(self._runs_dir, task.id, ["builtin_local", self._model], proc)
-        (raw_path / "messages.json").write_text(json.dumps(messages), encoding="utf-8")
-        return common.build_result(
+        raw_path = res.save_run(self._runs_dir, task.id, ["builtin_local", self._model], proc)
+        (raw_path / "messages.json").write_text(
+            common.redact(json.dumps(messages)), encoding="utf-8"
+        )
+        return res.build_result(
             proc=proc,
-            parsed=common.parse_worker_result(final),
+            parsed=res.parse_worker_result(final),
             error_kind=error,
             fallback_text=note or (final if isinstance(final, str) else ""),
             cwd=cwd,

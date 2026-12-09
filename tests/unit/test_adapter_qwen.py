@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from agentstack.adapters import _b3_tmp as common
+from agentstack.adapters import _common as common
 from agentstack.adapters import qwen_local
 from agentstack.adapters.qwen_local import QwenLocalAdapter
 from agentstack.contracts import Adapter, TaskSpec
@@ -18,11 +18,13 @@ TASK = TaskSpec(id="q1", text="fix the typo")
 
 class Stub:
     def __init__(self, stdout: str = "", stderr: str = "", rc: int = 0, timed_out: bool = False):
-        self.proc = common.ProcResult(rc, stdout, stderr, timed_out, 0.2)
+        self.proc = common.ProcessOutput(rc, stdout, stderr, 0.2, timed_out)
         self.argv: list[str] = []
         self.env: dict[str, str] | None = None
 
-    def __call__(self, argv: list[str], cwd: Path, env: dict[str, str] | None, timeout_s: float):
+    def __call__(
+        self, argv: list[str], cwd: Path, timeout_s: float, env: dict[str, str] | None = None
+    ):
         self.argv, self.env = argv, env
         return self.proc
 
@@ -36,7 +38,7 @@ def repo(tmp_path: Path) -> Path:
 
 
 def run(repo: Path, monkeypatch: pytest.MonkeyPatch, stub: Stub, readonly: bool = False):
-    monkeypatch.setattr(common, "run_argv", stub)
+    monkeypatch.setattr(common, "run_process", stub)
     adapter = QwenLocalAdapter(model="qwen4-test", runs_dir=repo.parent / "runs")
     return adapter.run(TASK, repo, readonly, None)
 

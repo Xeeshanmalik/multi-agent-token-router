@@ -12,7 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from agentstack.adapters import _b3_tmp as common
+from agentstack.adapters import _common as common
+from agentstack.adapters import _result as res
 from agentstack.config import GoogleAgent, GoogleAgentSettings
 from agentstack.contracts import AgentResult, TaskSpec, worker_result_json_schema
 
@@ -62,7 +63,7 @@ def _usage(obj: dict[str, Any]) -> tuple[int | None, int | None]:
 
 def parse_output(stdout: str) -> ParsedOutput | None:
     """Parse agy/gemini `--output-format json` stdout; None if it is not a JSON object."""
-    obj = common.load_json_lenient(stdout)
+    obj = res.load_json_lenient(stdout)
     if not isinstance(obj, dict):
         return None
     session = next((str(obj[k]) for k in _SESSION_KEYS if obj.get(k)), None)
@@ -93,7 +94,7 @@ class GoogleAdapter:
         settings: GoogleAgentSettings | None = None,
         model: str | None = None,
         effort: str = "medium",
-        runs_dir: Path = common.DEFAULT_RUNS_DIR,
+        runs_dir: Path = res.DEFAULT_RUNS_DIR,
     ) -> None:
         self._agent = agent
         self._settings = settings or GoogleAgentSettings()
@@ -109,7 +110,7 @@ class GoogleAdapter:
         self, task: TaskSpec, cwd: Path, readonly: bool, resume: str | None
     ) -> list[str]:
         """Build the argv; read-only runs map to plan mode plus the sandbox."""
-        prompt = common.build_prompt(task, cwd)
+        prompt = common.build_prompt(task)
         if self._agent is GoogleAgent.GEMINI:
             return self._gemini_argv(prompt, readonly)
         schema = json.dumps(worker_result_json_schema())
@@ -138,21 +139,21 @@ class GoogleAdapter:
     def run(self, task: TaskSpec, cwd: Path, readonly: bool, resume: str | None) -> AgentResult:
         """Run the task in `cwd` and normalize the outcome."""
         argv = self.build_argv(task, cwd, readonly, resume)
-        proc = common.run_argv(argv, cwd, None, task.timeout_s)
-        raw_path = common.save_raw(self._runs_dir, task.id, argv, proc)
+        proc = common.run_process(argv, cwd, task.timeout_s)
+        raw_path = res.save_run(self._runs_dir, task.id, argv, proc)
         parsed_out = parse_output(proc.stdout)
         text = f"{proc.stderr}\n{parsed_out.error if parsed_out and parsed_out.error else ''}"
         kind = common.classify_error(proc.returncode, text, proc.timed_out)
         if kind == "none" and parsed_out is not None and parsed_out.error:
             kind = common.classify_error(1, text, False)
         fallback = text.strip() or proc.stdout
-        if kind != "none" and common.is_unknown_model(text):
+        if kind != "none" and res.is_unknown_model(text):
             fallback = f"unknown model slug: {self._model}. {fallback}"
         worker = None
         if parsed_out is not None:
-            worker = common.parse_worker_result(parsed_out.structured)
-            worker = worker or common.parse_worker_result(parsed_out.response)
-        return common.build_result(
+            worker = res.parse_worker_result(parsed_out.structured)
+            worker = worker or res.parse_worker_result(parsed_out.response)
+        return res.build_result(
             proc=proc,
             parsed=worker,
             error_kind=kind,

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from agentstack.adapters import _b3_tmp as common
+from agentstack.adapters import _common as common
 from agentstack.adapters.google import GoogleAdapter
 from agentstack.config import GoogleAgent, GoogleAgentSettings
 from agentstack.contracts import Adapter, TaskSpec
@@ -15,13 +15,13 @@ TASK = TaskSpec(id="t1", text="add a docstring to add()")
 
 
 class Stub:
-    """Replaces `run_argv`, returning a canned `ProcResult` and recording the argv."""
+    """Replaces `run_process`, returning a canned `ProcessOutput` and recording the argv."""
 
     def __init__(self, stdout: str = "", stderr: str = "", rc: int = 0, timed_out: bool = False):
-        self.proc = common.ProcResult(rc, stdout, stderr, timed_out, 0.5)
+        self.proc = common.ProcessOutput(rc, stdout, stderr, 0.5, timed_out)
         self.argv: list[str] = []
 
-    def __call__(self, argv: list[str], cwd: Path, env: object, timeout_s: float):
+    def __call__(self, argv: list[str], cwd: Path, timeout_s: float, env: object = None):
         self.argv = argv
         return self.proc
 
@@ -42,7 +42,7 @@ def run(
     readonly: bool = False,
     resume: str | None = None,
 ):
-    monkeypatch.setattr(common, "run_argv", stub)
+    monkeypatch.setattr(common, "run_process", stub)
     ad = adapter or GoogleAdapter(runs_dir=repo.parent / "runs")
     return ad.run(TASK, repo, readonly, resume)
 
@@ -178,6 +178,6 @@ def test_prompt_points_at_brief_without_inlining_it(
     brief.parent.mkdir(parents=True)
     brief.write_text("SECRET-BRIEF-BODY")
     task = TaskSpec(id="t1", text="do it", brief_path=brief)
-    prompt = common.build_prompt(task, repo)
+    prompt = common.build_prompt(task)
     assert ".agentstack/briefs/t1.md" in prompt
     assert "SECRET-BRIEF-BODY" not in prompt
