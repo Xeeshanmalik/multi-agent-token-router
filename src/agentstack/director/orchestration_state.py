@@ -1,0 +1,107 @@
+"""Mutable state of one `Director.run`: the persisted record, sessions and visited choices."""
+
+from pathlib import Path
+
+from agentstack.contracts import (
+    AgentName,
+    AgentResult,
+    AttemptRecord,
+    AttemptRole,
+    RoutingContext,
+    RunOptions,
+    TaskRecord,
+    TaskSpec,
+    TaskStatus,
+    TaskStore,
+    TelemetryStore,
+    WorkspaceHandle,
+)
+from agentstack.director.orchestration_types import ChoiceKey, Clock
+from agentstack.director.task_notes import TaskNotes, clip_words
+
+
+class RunState:
+    """Everything the lifecycle, dispatcher and reviewer share for a single task."""
+
+    def __init__(
+        self,
+        *,
+        task: TaskSpec,
+        context: RoutingContext,
+        options: RunOptions,
+        cap: float,
+        clock: Clock,
+        record: TaskRecord,
+        tasks: TaskStore,
+        telemetry: TelemetryStore,
+    ) -> None:
+        self.task = task
+        self.context = context
+        self.options = options
+        self.cap = cap
+        self.clock = clock
+        self.record = record
+        self.readonly = options.readonly
+        self.handle: WorkspaceHandle | None = None
+        self.notes: TaskNotes | None = None
+        self.visited: set[ChoiceKey] = set()
+        self.next_n = 1
+        self.worker_calls = 0
+        self._tasks = tasks
+        self._telemetry = telemetry
+        self._sessions: dict[tuple[AgentName, AttemptRole, Path], str] = {}
+
+    @property
+    def cwd(self) -> Path:
+        """The owned worktree once prepared; the canonical repository before that (tier 0)."""
+        return self.handle.path if self.handle else self.context.repo_root
+
+    def update(self, **changes: object) -> None:
+        """Replace fields on the record, stamp it and persist it atomically."""
+        self.record = self.record.model_copy(update={**changes, "updated_at": self.clock.now()})
+        self._tasks.put(self.record)
+
+    def set_status(self, status: TaskStatus) -> None:
+        """Persist a lifecycle transition."""
+        self.update(status=status)
+
+    def log_attempt(self, attempt: AttemptRecord) -> None:
+        """Persist a new attempt, or replace the one with the same number (idempotent)."""
+        kept = [a for a in self.record.attempts if a.n != attempt.n]
+        self._telemetry.record_attempt(attempt)
+        self.update(attempts=sorted([*kept, attempt], key=lambda a: a.n))
+
+    def add_cost(self, agent: AgentName, result: AgentResult | None) -> None:
+        """Add a settled call's cost; a cloud call with no reported cost makes the total unknown."""
+        if result is not None and result.cost_usd is not None:
+            self.update(known_cost_usd=self.record.known_cost_usd + result.cost_usd)
+        elif agent != "local":
+            self.update(has_unknown_cost=True)
+
+    def remember_session(self, agent: AgentName, role: AttemptRole, result: AgentResult) -> None:
+        """Keep a clean call's session for the same provider, role and workspace."""
+        if result.session_id and result.error_kind == "none":
+            self._sessions[(agent, role, self.cwd.resolve())] = result.session_id
+
+    def resume_for(self, agent: AgentName, role: AttemptRole) -> str | None:
+        """The session to resume for this provider, role and workspace, if any."""
+        return self._sessions.get((agent, role, self.cwd.resolve()))
+
+    def routing_context(self) -> RoutingContext:
+        """The context for the privacy guard: supplied paths plus every path attempts changed."""
+        return self.context.model_copy(
+            update={"paths": [*self.context.paths, *self.changed_paths()]}
+        )
+
+    def changed_paths(self) -> list[str]:
+        """Every path an attempt reported changing, for the privacy check."""
+        return sorted({p for a in self.record.attempts for p in a.result.files_changed})
+
+    def finish(self, status: TaskStatus, stop_reason: str | None, summary: str = "") -> TaskRecord:
+        """Record the terminal state (attempts and budgets are already recorded) and return it."""
+        changes: dict[str, object] = {"status": status, "stop_reason": stop_reason}
+        if summary:
+            changes["summary"] = clip_words(summary, 150)
+        self.update(**changes)
+        self._telemetry.finish(self.record)
+        return self.record
