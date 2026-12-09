@@ -1,3 +1,5 @@
+import re
+
 import pytest
 from typer.testing import CliRunner
 
@@ -5,6 +7,7 @@ from agentstack import __version__
 from agentstack.cli import EXIT_NOT_IMPLEMENTED, app
 
 runner = CliRunner()
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 COMMANDS = [
     "doctor", "init", "up", "down", "daemon", "open", "install-launchers",
@@ -62,4 +65,4 @@ def test_invalid_gpu_rejected() -> None:
 def test_backend_commands_are_mounted(argv: list[str], expected: str) -> None:
     result = runner.invoke(app, argv)
     assert result.exit_code == 0
-    assert expected in result.output
+    assert expected in ANSI.sub("", result.output)  # CI colours help text, splitting `--flag`
