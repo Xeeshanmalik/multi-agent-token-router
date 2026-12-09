@@ -12,6 +12,8 @@ from agentstack.adapters import qwen_local
 from agentstack.adapters.qwen_local import QwenLocalAdapter
 from agentstack.contracts import Adapter, TaskSpec
 
+REAL_CLIENT = httpx.Client  # tests below replace httpx.Client; keep the real class
+
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "cli_outputs" / "qwen"
 TASK = TaskSpec(id="q1", text="fix the typo")
 
@@ -98,3 +100,44 @@ def test_available_needs_binary_and_server(monkeypatch: pytest.MonkeyPatch) -> N
     assert not QwenLocalAdapter(model="m", client=down).available()
     monkeypatch.setattr(qwen_local.shutil, "which", lambda name: None)
     assert not QwenLocalAdapter(model="m", client=ok).available()
+
+
+def test_available_closes_the_health_client_it_creates(monkeypatch: pytest.MonkeyPatch) -> None:
+    created: list[httpx.Client] = []
+    transport = httpx.MockTransport(lambda r: httpx.Response(200, json={}))
+
+    def factory(**kwargs: object) -> httpx.Client:
+        client = REAL_CLIENT(transport=transport)
+        created.append(client)
+        return client
+
+    monkeypatch.setattr(qwen_local.shutil, "which", lambda _n: "/bin/qwen")
+    monkeypatch.setattr(qwen_local.httpx, "Client", factory)
+    assert QwenLocalAdapter(model="m").available()
+    assert [c.is_closed for c in created] == [True]
+
+
+def test_available_closes_the_health_client_when_the_server_is_down(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    created: list[httpx.Client] = []
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused")
+
+    def factory(**kwargs: object) -> httpx.Client:
+        client = REAL_CLIENT(transport=httpx.MockTransport(refuse))
+        created.append(client)
+        return client
+
+    monkeypatch.setattr(qwen_local.shutil, "which", lambda _n: "/bin/qwen")
+    monkeypatch.setattr(qwen_local.httpx, "Client", factory)
+    assert not QwenLocalAdapter(model="m").available()
+    assert [c.is_closed for c in created] == [True]
+
+
+def test_available_leaves_an_injected_client_open(monkeypatch: pytest.MonkeyPatch) -> None:
+    ours = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={})))
+    monkeypatch.setattr(qwen_local.shutil, "which", lambda _n: "/bin/qwen")
+    assert QwenLocalAdapter(model="m", client=ours).available()
+    assert not ours.is_closed
