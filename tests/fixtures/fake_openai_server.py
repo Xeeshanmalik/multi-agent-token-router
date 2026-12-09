@@ -33,6 +33,7 @@ class FakeOpenAIServer:
         self.effective_mapping = effective_mapping  # "top_level" or "template_kwargs"
         self.fail_statuses: list[int] = []
         self.chunk_delay_s = 0.0
+        self.first_byte_delay_s = 0.0  # a silent server: no response for this long
         self.requests: list[dict[str, Any]] = []
         self.active = 0
         self.max_active = 0
@@ -93,6 +94,7 @@ class FakeOpenAIServer:
                     outer.active += 1
                     outer.max_active = max(outer.max_active, outer.active)
                 try:
+                    time.sleep(outer.first_byte_delay_s)
                     if status != 200:
                         self._send_json(status, {"error": "scripted failure"})
                     else:
