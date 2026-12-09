@@ -1,7 +1,8 @@
 # Phase B integration
 
-Base: `dcf19ed` (`origin/main`, fetched 2026-12-09). B1/B2 implementations and B3's
-LocalClient follow-up are merged upstream. Integration branch: `integration/phase-b-fixes`.
+Base: `71e96c9` (`origin/main`, fetched 2026-12-09), which includes PR #12 and the
+B1/B3 fixes from PRs #10 and #11. Final integration branch:
+`integration/phase-b-final-review`. B2's remaining commit `63d6e28` is applied as `9165287`.
 The coordinator's original checkout and untracked `tasks/` are preserved.
 
 ## Shared work
@@ -16,18 +17,17 @@ The coordinator's original checkout and untracked `tasks/` are preserved.
 - Fixture imports and CI ripgrep availability are standardized. Shared contracts and telemetry
   DDL remain unchanged; budget exhaustion retains the existing `crash` mapping.
 
-## Agent work still required
+## Combined agent fixes
 
-| Agent | Fixes assigned | Integration dependency |
+| Agent | Fixes included | Source |
 |---|---|---|
-| B1 | Exact/complete model-cache checks; one LocalClient deadline across queue, retries and streaming; early cancellation | B3 consumes the deadline API |
-| B2 | Redact Codex last-message artifacts; robust stdout/malformed-output diagnostics and availability checks; regression for task cwd differing from coordinator cwd | Absolute run paths are supplied by the shared allocator |
-| B3 | Enforce task deadline through model and tools; bounded reads/processes; normalize tool failures; close Qwen health clients; fake read-only behavior | Rebase after B1's API commit |
+| B1 | Model-cache consent checks; LocalClient deadline across queue, retries and streaming; early cancellation | PR #10, combined with the deadline implementation in PR #11 |
+| B2 | Codex final-message redaction including interrupted runs; failure diagnostics and safe availability checks; differing-cwd regression | `63d6e28`, applied as `9165287` |
+| B3 | Task deadlines through model and tools; bounded reads/processes; normalized tool failures; Qwen health-client cleanup; fake read-only behavior | PR #11, including truncation-race fix `842eb69` |
 
-Agents should now branch from `integration/phase-b-fixes` so their fixes include the shared
-changes; their original implementation commits are already merged upstream. B3 may continue
-its existing branch and merge this integration branch. Shared helper, config, CLI, packaging,
-CI, pricing and documentation edits belong to the integrator.
+The remaining B2 changes were applied to current `main`; B3's code and tests were confirmed
+identical to its final branch before integration, so those commits were not replayed. Shared
+helper, config, CLI, packaging, CI, pricing and documentation edits remain integrator-owned.
 
 B1's agreed client extension is `deadline: float | None = None` on `chat` and `chat_json`,
 an absolute `time.monotonic()` deadline covering queueing, retries/backoff and streaming.
@@ -35,16 +35,20 @@ Existing callers remain valid. B3 passes the same `started + task.timeout_s` dea
 every turn and also bounds tool execution by the remaining time. These are client methods,
 so no shared contract changes are needed.
 
-## Verification of shared changes
+## Verification of the combined code
 
+- Verified source commit: `9165287` (B2 plus the merged B1/B3 fixes).
 - Ruff formatting and lint: passed. Strict mypy: passed for all 34 source files.
-- Offline pytest: **285 passed**. The workspace sandbox initially denied loopback binds for
-  16 fake-server tests; the approved rerun passed. Application sandbox settings were unchanged.
-- Built and installed the wheel offline into an isolated target directory. From outside the
-  repository, verified packaged registry/profiles, packaged token prices, cost estimation,
-  unknown-model behavior and CLI imports.
-- No B1/B2/B3 follow-up commits were present at verification time. This verifies the shared
-  changes against the merged baseline; milestone acceptance is still open below.
+- Full offline pytest: **376 passed in 31.91 seconds**, including B3's final-output-size
+  truncation regressions and B2's artifact-redaction/differing-cwd tests. The fake OpenAI server
+  used the approved loopback test permission; application sandbox settings were unchanged.
+- Built and installed the combined wheel offline into an isolated target directory. From
+  outside the repository, verified packaged registry/profiles, prices, known/unknown model
+  estimates, CLI imports and missing-binary availability checks.
+- `git diff --check` passed. Shared contracts and telemetry DDL are unchanged from the
+  initial Phase B integration base `dcf19ed`.
+- Final review scope is `dcf19ed..HEAD`, including interactions between the shared changes,
+  B1/B3 and B2; `origin/main..HEAD` isolates the newly applied B2 changes and this handoff.
 
 ## Acceptance gaps
 
@@ -54,6 +58,7 @@ so no shared contract changes are needed.
   without consent.
 - Real Codex error, Qwen output and Gemini fixtures are missing. Existing agy error fixtures
   are synthetic. Live smoke checks require explicit consent and have not been run here.
-- Full milestone acceptance waits for the assigned fixes, review, and required verification.
+- Final review and the live acceptance checks above remain outstanding. Offline integration
+  verification is complete; passing tests alone do not establish full milestone acceptance.
   No paid calls, image pulls, model downloads, daemon installation or global installs are
   authorized by the integration go-ahead alone.
