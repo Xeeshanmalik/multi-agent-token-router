@@ -20,7 +20,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from agentstack.adapters._common import truncate_words
-from agentstack.contracts import AgentResult, ErrorKind, TaskSpec
+from agentstack.contracts import AgentResult, ErrorKind, TaskSpec, WorkerStatus
 
 OutcomeKind = Literal[
     "pass", "fail", "rate_limit", "timeout", "auth", "tool_denied", "crash", "schema"
@@ -42,6 +42,7 @@ class FakeOutcome(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     kind: OutcomeKind = "pass"
+    worker_status: WorkerStatus | None = "done"
     summary: str = ""
     files: dict[str, str] = Field(default_factory=dict)
     files_changed: list[str] | None = None
@@ -111,7 +112,12 @@ class FakeAdapter:
         (raw_path / "outcome.json").write_text(outcome.model_dump_json(), encoding="utf-8")
         duration = task.timeout_s if outcome.kind == "timeout" else outcome.duration_s
         return AgentResult(
-            ok=outcome.kind == "pass" and not denied,
+            ok=outcome.kind == "pass" and not denied and outcome.worker_status != "failed",
+            worker_status=(
+                (outcome.worker_status if outcome.kind == "pass" else "failed")
+                if error == "none"
+                else None
+            ),
             summary=truncate_words(
                 "read-only run refused to change files"
                 if denied

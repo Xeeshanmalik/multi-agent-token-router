@@ -13,8 +13,15 @@ Coordinator evidence for that source: 405 offline tests passed in 31.00 seconds;
 format/check passed; strict mypy passed for 36 source files; an offline built/installed wheel
 passed packaged-data, CLI-import, estimates and download-safe-default checks. No paid calls,
 live models, downloads, daemon installation or global installation were used for those checks.
-CI for the final closeout PR must be recorded from completed jobs, independently of this
-local evidence. All remaining checks and required consent are in
+The closeout merged as `ee60146c340f5b7b1eb5c1a8d7ba7c4d2f84b9d0` through
+[PR #13](https://github.com/Xeeshanmalik/multi-agent-token-router/pull/13). Both final CI jobs
+passed at closeout head `567144f752cf008808671eabb2f808797eb0b0d3`:
+[Ubuntu](https://github.com/Xeeshanmalik/multi-agent-token-router/actions/runs/48296076347/job/148275698800)
+completed 2026-12-09 11:55:05 UTC;
+[macOS](https://github.com/Xeeshanmalik/multi-agent-token-router/actions/runs/48296076347/job/148275699301)
+completed 2026-12-09 11:55:49 UTC. These jobs include lint, typing, offline tests and
+installed-wheel checks. M3 seed validation is recorded separately and does not replace
+Phase B evidence. All remaining checks and required consent are in
 [`phase-b-acceptance.md`](phase-b-acceptance.md).
 
 Base: `71e96c9` (`origin/main`, fetched 2026-12-09), which includes PR #12 and the

@@ -171,7 +171,14 @@ def _apply_schema() -> sqlite3.Connection:
 def test_telemetry_schema_creates_tables() -> None:
     conn = _apply_schema()
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert tables == {"tasks", "decisions", "attempts", "bandit", "budget_ledger"}
+    assert tables == {
+        "tasks",
+        "decisions",
+        "attempts",
+        "bandit",
+        "budget_ledger",
+        "budget_reservations",
+    }
 
 
 def test_telemetry_schema_version_matches_contract() -> None:
