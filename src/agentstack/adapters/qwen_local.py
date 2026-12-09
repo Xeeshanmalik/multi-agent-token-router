@@ -73,9 +73,12 @@ class QwenLocalAdapter:
         """Return True if `qwen` is installed and the local server answers `GET /models`."""
         if shutil.which("qwen") is None:
             return False
+        url = f"{self._base_url}/models"
         try:
-            client = self._client or httpx.Client(timeout=2.0)
-            return client.get(f"{self._base_url}/models").is_success
+            if self._client is not None:  # injected clients belong to the caller
+                return self._client.get(url).is_success
+            with httpx.Client(timeout=2.0) as client:  # closed on every path, errors included
+                return client.get(url).is_success
         except httpx.HTTPError:
             return False
 

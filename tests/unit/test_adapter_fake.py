@@ -104,3 +104,59 @@ def test_outcome_loads_from_fixture(cwd: Path, tmp_path: Path) -> None:
     fixture.write_text('{"kind": "auth", "summary": "logged out"}')
     adapter = make([FakeOutcome.from_fixture(fixture)], tmp_path)
     assert adapter.run(TASK, cwd, False, None).error_kind == "auth"
+
+
+# -- read-only runs -----------------------------------------------------------------------------
+
+
+def test_readonly_run_without_changes_replays_unchanged(cwd: Path, tmp_path: Path) -> None:
+    adapter = make([FakeOutcome(summary="audit done")], tmp_path)
+    result = adapter.run(TASK, cwd, readonly=True, resume=None)
+    assert result.ok is True
+    assert result.error_kind == "none"
+    assert result.summary == "audit done"
+    assert result.files_changed == []
+
+
+def test_readonly_run_never_writes_files(cwd: Path, tmp_path: Path) -> None:
+    adapter = make([FakeOutcome(files={"a.py": "x = 2\n"})], tmp_path)
+    adapter.run(TASK, cwd, readonly=True, resume=None)
+    assert not (cwd / "a.py").exists()
+
+
+def test_readonly_run_that_would_write_is_refused_as_tool_denied(cwd: Path, tmp_path: Path) -> None:
+    adapter = make([FakeOutcome(files={"a.py": "x = 2\n"})], tmp_path)
+    result = adapter.run(TASK, cwd, readonly=True, resume=None)
+    assert result.ok is False
+    assert result.error_kind == "tool_denied"
+    assert result.files_changed == []
+    assert "read-only" in result.summary
+
+
+def test_readonly_run_cannot_claim_declared_changes(cwd: Path, tmp_path: Path) -> None:
+    adapter = make([FakeOutcome(files_changed=["a.py"])], tmp_path)
+    result = adapter.run(TASK, cwd, readonly=True, resume=None)
+    assert result.error_kind == "tool_denied"
+    assert result.files_changed == []
+
+
+def test_readonly_failure_outcome_keeps_its_own_error_and_writes_nothing(
+    cwd: Path, tmp_path: Path
+) -> None:
+    adapter = make([FakeOutcome(kind="rate_limit", files={"a.py": "x"})], tmp_path)
+    result = adapter.run(TASK, cwd, readonly=True, resume=None)
+    assert result.error_kind == "rate_limit"
+    assert not (cwd / "a.py").exists()
+
+
+def test_the_same_outcome_still_writes_when_not_readonly(cwd: Path, tmp_path: Path) -> None:
+    adapter = make([FakeOutcome(files={"a.py": "x = 2\n"})], tmp_path)
+    result = adapter.run(TASK, cwd, readonly=False, resume=None)
+    assert result.files_changed == ["a.py"]
+    assert (cwd / "a.py").read_text() == "x = 2\n"
+
+
+def test_readonly_flag_is_still_recorded_on_the_call(cwd: Path, tmp_path: Path) -> None:
+    adapter = make([FakeOutcome(files={"a.py": "x"})], tmp_path)
+    adapter.run(TASK, cwd, readonly=True, resume=None)
+    assert adapter.calls[0].readonly is True

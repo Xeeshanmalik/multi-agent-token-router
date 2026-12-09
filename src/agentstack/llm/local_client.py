@@ -32,6 +32,10 @@ class CancelledError(LocalClientError):
     """The call was cancelled through its `CancelToken`."""
 
 
+class DeadlineExceededError(LocalClientError):
+    """The caller's absolute `deadline` passed (queueing, retries, backoff or streaming)."""
+
+
 class CancelToken:
     """Set from another thread to abort a queued or running call."""
 
@@ -60,7 +64,7 @@ class FifoGate:
     def acquire(self, timeout_s: float, cancel: CancelToken | None = None) -> None:
         """Wait for a permit; raises `CancelledError` or `LocalClientError` (timeout)."""
         if cancel is not None and cancel.is_set():
-            raise CancelledError("cancelled before sending")
+            raise CancelledError("cancelled before queueing")
         ticket = object()
         deadline = time.monotonic() + timeout_s
         with self._cond:
@@ -181,14 +185,22 @@ class LocalClient:
     ) -> ChatResult:
         """Run one completion, waiting FIFO for a slot; retries transient failures.
 
-        `deadline` is an absolute `time.monotonic()` timestamp that bounds the whole call:
-        queueing, every attempt, the backoff between attempts and the stream itself. A call
-        cancelled or past its deadline never sends a request.
+        `deadline` is an absolute `time.monotonic()` timestamp bounding the whole call: the
+        queue wait, every attempt, the backoff between attempts and the stream itself. Past
+        it the call raises `DeadlineExceededError`. A call that is already cancelled or past
+        its deadline never sends a request. Without a deadline only `timeout_s` applies.
         """
         body = self.request_body(messages, effort, schema, max_tokens=max_tokens)
         _guard(cancel, deadline)
         wait = self._timeout_s if deadline is None else min(self._timeout_s, deadline - _now())
-        self._gate.acquire(max(wait, 0.0), cancel)
+        try:
+            self._gate.acquire(wait, cancel)
+        except CancelledError:
+            raise
+        except LocalClientError as exc:
+            if deadline is not None and _now() >= deadline:
+                raise DeadlineExceededError(str(exc)) from exc
+            raise
         try:
             return self._with_retries(body, on_delta, cancel, deadline)
         finally:
@@ -205,7 +217,7 @@ class LocalClient:
     ) -> T:
         """Run a call constrained to `model_cls`'s JSON schema; retry once on invalid output.
 
-        `deadline` (absolute `time.monotonic()`) covers both attempts, see `chat`.
+        `deadline` (absolute `time.monotonic()`) covers both attempts, as in `chat`.
         """
         schema = model_cls.model_json_schema()
         last: Exception | None = None
@@ -220,11 +232,6 @@ class LocalClient:
         raise LocalClientError(f"model output did not match the schema: {last}")
 
     # -- internals ------------------------------------------------------------------------
-
-    def _request_timeout(self, limit: float) -> httpx.Timeout:
-        """Per-request httpx timeout, so a silent server cannot outlast the call's limit."""
-        remaining = max(limit - _now(), 0.001)
-        return httpx.Timeout(min(self._timeout_s, remaining), connect=min(5.0, remaining))
 
     def _with_retries(
         self,
@@ -243,7 +250,7 @@ class LocalClient:
                     raise LocalClientError(f"local model unavailable: {exc}") from exc
                 delay = 0.5 * 2**attempt
                 if deadline is not None and delay >= deadline - _now():
-                    raise LocalClientError(
+                    raise DeadlineExceededError(
                         f"local model call timed out: deadline reached while retrying ({exc})"
                     ) from exc
                 self._sleep(delay)
@@ -257,19 +264,19 @@ class LocalClient:
         started: float,
         deadline: float | None,
     ) -> ChatResult:
-        limit = (
-            started + self._timeout_s
-            if deadline is None
-            else min(started + self._timeout_s, deadline)
-        )
+        limit = started + self._timeout_s
+        if deadline is not None and deadline < limit:
+            limit = deadline
+        bound_by_deadline = deadline is not None and limit >= deadline
+        timed_out = DeadlineExceededError if bound_by_deadline else LocalClientError
         parts: list[str] = []
         usage: Usage | None = None
         finish: str | None = None
         reasoning = 0
         try:
-            with self._http.stream(
-                "POST", "/chat/completions", json=body, timeout=self._request_timeout(limit)
-            ) as resp:
+            remaining = max(limit - _now(), 0.001)  # a silent server cannot outlast the limit
+            timeout = httpx.Timeout(remaining, connect=min(5.0, remaining))
+            with self._http.stream("POST", "/chat/completions", json=body, timeout=timeout) as resp:
                 if resp.status_code in RETRY_STATUSES:
                     raise _RetryableError(f"HTTP {resp.status_code}")
                 if resp.status_code >= 400:
@@ -279,7 +286,7 @@ class LocalClient:
                     if cancel is not None and cancel.is_set():
                         raise CancelledError("cancelled while running")
                     if _now() > limit:
-                        raise LocalClientError("local model call timed out")
+                        raise timed_out("local model call timed out")
                     chunk = _parse_sse(line)
                     if chunk is None:
                         continue
@@ -296,7 +303,7 @@ class LocalClient:
                                 on_delta(text)
                         finish = choice.get("finish_reason") or finish
         except httpx.TimeoutException as exc:
-            raise LocalClientError(f"local model call timed out: {exc}") from exc
+            raise timed_out(f"local model call timed out: {exc}") from exc
         except httpx.TransportError as exc:
             if parts:
                 raise LocalClientError(f"connection lost mid-response: {exc}") from exc
@@ -315,11 +322,11 @@ def _now() -> float:
 
 
 def _guard(cancel: CancelToken | None, deadline: float | None) -> None:
-    """Raise before sending if the call was cancelled or its deadline has passed."""
+    """Raise before any request is sent if the call is cancelled or past its deadline."""
     if cancel is not None and cancel.is_set():
         raise CancelledError("cancelled before sending")
     if deadline is not None and _now() >= deadline:
-        raise LocalClientError("local model call timed out: deadline reached before sending")
+        raise DeadlineExceededError("local model call timed out: deadline reached before sending")
 
 
 class _RetryableError(Exception):
