@@ -1,0 +1,320 @@
+"""OpenAI-compatible client for the local model server (§5.3).
+
+Synchronous `httpx`, streaming under the hood so a call can be cancelled between chunks.
+Calls share a FIFO concurrency gate (`local.max_concurrency`), carry a timeout, retry transient
+failures, ask for JSON-schema output when given a schema, and capture token usage. The
+`reasoning_effort` field is set on every call through a per-backend mapper.
+"""
+
+import json
+import threading
+import time
+from collections import deque
+from collections.abc import Callable
+from typing import Any, Literal, TypeVar
+
+import httpx
+from pydantic import BaseModel, ValidationError
+
+from agentstack.config import ReasoningEffort
+
+T = TypeVar("T", bound=BaseModel)
+ReasoningMapper = Callable[[str], dict[str, Any]]
+Message = dict[str, str]
+RETRY_STATUSES = {429, 500, 502, 503, 504}
+
+
+class LocalClientError(RuntimeError):
+    """A local model call failed (after retries), timed out or returned unusable output."""
+
+
+class CancelledError(LocalClientError):
+    """The call was cancelled through its `CancelToken`."""
+
+
+class CancelToken:
+    """Set from another thread to abort a queued or running call."""
+
+    def __init__(self) -> None:
+        self._event = threading.Event()
+
+    def cancel(self) -> None:
+        """Request cancellation."""
+        self._event.set()
+
+    def is_set(self) -> bool:
+        """Return True once cancellation was requested."""
+        return self._event.is_set()
+
+
+class FifoGate:
+    """A counting semaphore that admits waiters strictly in arrival order."""
+
+    def __init__(self, permits: int) -> None:
+        if permits < 1:
+            raise ValueError("permits must be >= 1")
+        self._free = permits
+        self._queue: deque[object] = deque()
+        self._cond = threading.Condition()
+
+    def acquire(self, timeout_s: float, cancel: CancelToken | None = None) -> None:
+        """Wait for a permit; raises `CancelledError` or `LocalClientError` (timeout)."""
+        ticket = object()
+        deadline = time.monotonic() + timeout_s
+        with self._cond:
+            self._queue.append(ticket)
+            while not (self._free > 0 and self._queue[0] is ticket):
+                failure: LocalClientError | None = None
+                if cancel is not None and cancel.is_set():
+                    failure = CancelledError("cancelled while queued")
+                elif (remaining := deadline - time.monotonic()) <= 0:
+                    failure = LocalClientError("timed out waiting for a free local model slot")
+                if failure is not None:
+                    self._queue.remove(ticket)
+                    self._cond.notify_all()
+                    raise failure
+                self._cond.wait(min(remaining, 0.05))
+            self._queue.popleft()
+            self._free -= 1
+            self._cond.notify_all()
+
+    def release(self) -> None:
+        """Return a permit."""
+        with self._cond:
+            self._free += 1
+            self._cond.notify_all()
+
+
+class Usage(BaseModel):
+    """Token counts reported by the server."""
+
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+
+
+class ChatResult(BaseModel):
+    """One completed call."""
+
+    text: str
+    usage: Usage | None
+    duration_s: float
+    finish_reason: str | None = None
+    reasoning_chars: int = 0
+
+
+def resolve_concurrency(setting: Literal["auto"] | int, total_ram_gb: float) -> int:
+    """Return the slot count: `auto` is 1 on machines with <=32 GB and 2 above."""
+    if setting == "auto":
+        return 1 if total_ram_gb <= 32 else 2
+    return setting
+
+
+class LocalClient:
+    """Chat-completions client for one model on the local server."""
+
+    def __init__(
+        self,
+        endpoint: str,
+        model: str,
+        reasoning: ReasoningMapper,
+        *,
+        max_concurrency: int = 1,
+        timeout_s: float = 300.0,
+        retries: int = 2,
+        transport: httpx.BaseTransport | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self.model = model
+        self._reasoning = reasoning
+        self._timeout_s = timeout_s
+        self._retries = retries
+        self._sleep = sleep
+        self._gate = FifoGate(max_concurrency)
+        self._http = httpx.Client(
+            base_url=endpoint,
+            transport=transport,
+            timeout=httpx.Timeout(timeout_s, connect=5.0),
+        )
+
+    def close(self) -> None:
+        """Close the underlying connection pool."""
+        self._http.close()
+
+    def request_body(
+        self,
+        messages: list[Message],
+        effort: ReasoningEffort,
+        schema: dict[str, Any] | None = None,
+        schema_name: str = "result",
+        max_tokens: int | None = None,
+    ) -> dict[str, Any]:
+        """Build the chat-completions body, including the `reasoning_effort` mapping."""
+        body: dict[str, Any] = {
+            "model": self.model,
+            "messages": messages,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+            "temperature": 0,
+            **self._reasoning(effort),
+        }
+        if max_tokens is not None:
+            body["max_tokens"] = max_tokens
+        if schema is not None:
+            body["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {"name": schema_name, "schema": schema, "strict": True},
+            }
+        return body
+
+    def chat(
+        self,
+        messages: list[Message],
+        *,
+        effort: ReasoningEffort,
+        schema: dict[str, Any] | None = None,
+        max_tokens: int | None = None,
+        on_delta: Callable[[str], None] | None = None,
+        cancel: CancelToken | None = None,
+    ) -> ChatResult:
+        """Run one completion, waiting FIFO for a slot; retries transient failures."""
+        body = self.request_body(messages, effort, schema, max_tokens=max_tokens)
+        self._gate.acquire(self._timeout_s, cancel)
+        try:
+            return self._with_retries(body, on_delta, cancel)
+        finally:
+            self._gate.release()
+
+    def chat_json(
+        self,
+        messages: list[Message],
+        model_cls: type[T],
+        *,
+        effort: ReasoningEffort,
+        cancel: CancelToken | None = None,
+    ) -> T:
+        """Run a call constrained to `model_cls`'s JSON schema; retry once on invalid output."""
+        schema = model_cls.model_json_schema()
+        last: Exception | None = None
+        for _ in range(2):
+            result = self.chat(messages, effort=effort, schema=schema, cancel=cancel)
+            try:
+                return model_cls.model_validate_json(result.text)
+            except ValidationError as exc:
+                last = exc
+        raise LocalClientError(f"model output did not match the schema: {last}")
+
+    # -- internals ------------------------------------------------------------------------
+
+    def _with_retries(
+        self,
+        body: dict[str, Any],
+        on_delta: Callable[[str], None] | None,
+        cancel: CancelToken | None,
+    ) -> ChatResult:
+        for attempt in range(self._retries + 1):
+            started = time.monotonic()
+            try:
+                return self._stream_once(body, on_delta, cancel, started)
+            except _RetryableError as exc:
+                if attempt == self._retries:
+                    raise LocalClientError(f"local model unavailable: {exc}") from exc
+                self._sleep(0.5 * 2**attempt)
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    def _stream_once(
+        self,
+        body: dict[str, Any],
+        on_delta: Callable[[str], None] | None,
+        cancel: CancelToken | None,
+        started: float,
+    ) -> ChatResult:
+        parts: list[str] = []
+        usage: Usage | None = None
+        finish: str | None = None
+        reasoning = 0
+        try:
+            with self._http.stream("POST", "/chat/completions", json=body) as resp:
+                if resp.status_code in RETRY_STATUSES:
+                    raise _RetryableError(f"HTTP {resp.status_code}")
+                if resp.status_code >= 400:
+                    detail = resp.read().decode(errors="replace")[:300]
+                    raise LocalClientError(f"HTTP {resp.status_code}: {detail}")
+                for line in resp.iter_lines():
+                    if cancel is not None and cancel.is_set():
+                        raise CancelledError("cancelled while running")
+                    if time.monotonic() - started > self._timeout_s:
+                        raise LocalClientError("local model call timed out")
+                    chunk = _parse_sse(line)
+                    if chunk is None:
+                        continue
+                    if (u := chunk.get("usage")) is not None:
+                        usage = Usage.model_validate(u)
+                    for choice in chunk.get("choices", []):
+                        delta = choice.get("delta") or {}
+                        reasoning += len(
+                            delta.get("reasoning") or delta.get("reasoning_content") or ""
+                        )
+                        if text := delta.get("content"):
+                            parts.append(text)
+                            if on_delta is not None:
+                                on_delta(text)
+                        finish = choice.get("finish_reason") or finish
+        except httpx.TimeoutException as exc:
+            raise LocalClientError(f"local model call timed out: {exc}") from exc
+        except httpx.TransportError as exc:
+            if parts:
+                raise LocalClientError(f"connection lost mid-response: {exc}") from exc
+            raise _RetryableError(str(exc)) from exc
+        return ChatResult(
+            text="".join(parts),
+            usage=usage,
+            duration_s=time.monotonic() - started,
+            finish_reason=finish,
+            reasoning_chars=reasoning,
+        )
+
+
+class _RetryableError(Exception):
+    """Internal: a failure worth retrying before any output was received."""
+
+
+def _parse_sse(line: str) -> dict[str, Any] | None:
+    if not line.startswith("data:"):
+        return None
+    payload = line.removeprefix("data:").strip()
+    if not payload or payload == "[DONE]":
+        return None
+    try:
+        data = json.loads(payload)
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def probe_reasoning(
+    endpoint: str,
+    model: str,
+    candidates: dict[str, ReasoningMapper],
+    *,
+    transport: httpx.BaseTransport | None = None,
+    prompt: str = "What is 17 times 23? Answer in one line.",
+) -> str | None:
+    """Return the name of the first mapper whose `off` stops the model's thinking.
+
+    A mapper passes if `high` streams reasoning and `off` streams at most half as much (measured
+    in `reasoning` / `reasoning_content` characters). Used by `doctor --bench` against a live
+    server; returns None if no mapping has an effect.
+    """
+    messages = [{"role": "user", "content": prompt}]
+    for name, mapper in candidates.items():
+        client = LocalClient(endpoint, model, mapper, transport=transport, retries=0)
+        try:
+            off = client.chat(messages, effort="off", max_tokens=400)
+            high = client.chat(messages, effort="high", max_tokens=400)
+        except LocalClientError:
+            continue
+        finally:
+            client.close()
+        if high.reasoning_chars > 0 and off.reasoning_chars <= high.reasoning_chars // 2:
+            return name
+    return None

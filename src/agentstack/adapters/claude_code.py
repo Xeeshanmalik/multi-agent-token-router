@@ -1,0 +1,157 @@
+"""Claude Code adapter: `claude -p` headless, flags per docs/cli-contracts.md (claude 2.1.337)."""
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any
+
+from agentstack.adapters import _common as common
+from agentstack.config import ClaudeAgent
+from agentstack.contracts import AgentResult, ErrorKind, TaskSpec, worker_result_json_schema
+
+READONLY_TOOLS = "Read,Grep,Glob"
+
+
+class ClaudeCodeAdapter:
+    """Runs Claude Code (tier 3). `trusted=False` adds `--bare` (needs an API key or helper)."""
+
+    name = "claude"
+    tier = 3
+
+    def __init__(
+        self,
+        settings: ClaudeAgent,
+        runs_dir: Path,
+        *,
+        trusted: bool = True,
+        model: str | None = None,
+        binary: str = "claude",
+    ) -> None:
+        self.settings = settings
+        self.runs_dir = runs_dir
+        self.trusted = trusted
+        self.model = model
+        self.binary = binary
+
+    def available(self) -> bool:
+        """True if the binary exists and `claude auth status` exits 0."""
+        if shutil.which(self.binary) is None:
+            return False
+        proc = subprocess.run(  # noqa: S603 - fixed argv, no shell
+            [self.binary, "auth", "status"],
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        return proc.returncode == 0
+
+    def build_argv(self, task: TaskSpec, readonly: bool, resume: str | None) -> list[str]:
+        """Return the argv for one run; read-only forces plan mode and read tools."""
+        argv = [
+            self.binary,
+            "-p",
+            common.build_prompt(task),
+            "--output-format",
+            "json",
+            "--json-schema",
+            json.dumps(worker_result_json_schema()),
+            "--permission-prompts",
+            "none",
+            "--permission-mode",
+            "plan" if readonly else self.settings.permission_mode,
+            "--allowedTools",
+            READONLY_TOOLS if readonly else self.settings.allowed_tools,
+        ]
+        if task.max_usd is not None:
+            argv += ["--max-budget-usd", str(task.max_usd)]
+        if self.model:
+            argv += ["--model", self.model]
+        if resume:
+            argv += ["--resume", resume]
+        if not self.trusted:
+            argv.append("--bare")
+        return argv
+
+    def run(self, task: TaskSpec, cwd: Path, readonly: bool, resume: str | None) -> AgentResult:
+        """Run the task in `cwd` and normalize the outcome."""
+        run_dir = common.next_run_dir(self.runs_dir, task.id)
+        out = common.run_process(self.build_argv(task, readonly, resume), cwd, task.timeout_s)
+        common.write_raw(run_dir, out)
+        files = common.git_changed_files(cwd)
+        data = _load_json(out.stdout)
+        error: ErrorKind = common.classify_error(
+            out.returncode, f"{out.stderr}\n{_message(data)}", out.timed_out
+        )
+        if error == "none" and data is not None and data.get("is_error"):
+            error = common.classify_error(1, _message(data))
+        tokens_in, tokens_out, cached = _tokens(data or {})
+        cost = (data or {}).get("total_cost_usd")
+        if cost is None:
+            cost = common.estimate_cost(self.model, tokens_in, tokens_out, cached)
+        worker = None
+        if error == "none":
+            worker = common.coerce_worker_result((data or {}).get("structured_output"))
+            if worker is None:
+                worker = common.extract_worker_result(_result_text(data))
+            if worker is None:
+                error = "schema"
+        summary = worker.summary if worker else common.truncate_words(_message(data))
+        return AgentResult(
+            ok=error == "none" and worker is not None and worker.status != "failed",
+            summary=summary,
+            files_changed=files,
+            followups=worker.followups if worker else [],
+            session_id=(data or {}).get("session_id"),
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+            cost_usd=cost,
+            duration_s=out.duration_s,
+            raw_path=run_dir,
+            error_kind=error,
+        )
+
+
+def _load_json(text: str) -> dict[str, Any] | None:
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _result_text(data: dict[str, Any] | None) -> str:
+    result = (data or {}).get("result")
+    return result if isinstance(result, str) else ""
+
+
+def _message(data: dict[str, Any] | None) -> str:
+    """The result text plus any error strings the CLI reported."""
+    errors = (data or {}).get("errors")
+    extra = "; ".join(str(e) for e in errors) if isinstance(errors, list) else ""
+    return "\n".join(part for part in (_result_text(data), extra) if part)
+
+
+def _tokens(data: dict[str, Any]) -> tuple[int | None, int | None, int]:
+    """Return (tokens_in, tokens_out, cached_in). Real runs report counts per model in
+    `modelUsage` while top-level `usage` can be all zeros, so use it when `usage` has none."""
+    usage = data.get("usage") or {}
+    keys = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+    tin = sum(int(usage.get(k) or 0) for k in keys)
+    tout = int(usage.get("output_tokens") or 0)
+    cached = int(usage.get("cache_read_input_tokens") or 0)
+    if tin or tout:
+        return tin, tout, cached
+    models = data.get("modelUsage")
+    if not isinstance(models, dict) or not models:
+        return (0, 0, 0) if usage else (None, None, 0)
+    rows = [m for m in models.values() if isinstance(m, dict)]
+
+    def total(*names: str) -> int:
+        return sum(int(r.get(n) or 0) for r in rows for n in names)
+
+    return (
+        total("inputTokens", "cacheReadInputTokens", "cacheCreationInputTokens"),
+        total("outputTokens"),
+        total("cacheReadInputTokens"),
+    )

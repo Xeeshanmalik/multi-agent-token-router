@@ -7,3 +7,5 @@ dist/
 .pytest_cache/
 .ruff_cache/
 .agentstack/
+.claude/
+CLAUDE.md
