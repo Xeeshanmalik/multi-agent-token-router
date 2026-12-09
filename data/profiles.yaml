@@ -1,0 +1,52 @@
+# Hardware -> (engine, model, context cap), most capable first (BUILD_PROMPT §5.3).
+# The first profile whose platform and thresholds match wins. `fallback` names the next profile
+# down, which the memory guard proposes when the estimate does not fit free memory.
+profiles:
+  mac-48:
+    platform: mlx
+    min_ram_gb: 48
+    engine: ollama
+    model: qwen4-35b-a3b
+    context_cap: 131072
+    fallback: mac-32
+  mac-32:
+    platform: mlx
+    min_ram_gb: 32
+    engine: ollama
+    model: qwen4-35b-a3b
+    context_cap: 32768
+    benchmark_first: true
+    fallback: mac-16
+  mac-16:
+    platform: mlx
+    min_ram_gb: 16
+    engine: ollama
+    model: qwen35-9b
+    context_cap: 32768
+  cuda-fp8:
+    platform: cuda
+    min_vram_gb: 48
+    min_compute: 8.9
+    engine: vllm
+    model: qwen4-35b-a3b
+    context_cap: 131072
+    fallback: cuda-gguf
+  cuda-gguf:
+    platform: cuda
+    min_vram_gb: 24
+    engine: llamacpp
+    model: qwen4-35b-a3b
+    context_cap: 32768
+    fallback: cuda-small
+  cuda-small:
+    platform: cuda
+    min_vram_gb: 8
+    engine: llamacpp
+    model: qwen35-9b
+    context_cap: 32768
+  cpu:
+    platform: cpu
+    min_ram_gb: 16
+    engine: llamacpp
+    model: qwen35-9b
+    context_cap: 16384
