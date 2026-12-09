@@ -355,6 +355,50 @@ def test_run_bounded_stops_a_chatty_process_at_the_output_cap(repo: Path) -> Non
     assert time.monotonic() - started < 5
 
 
+def _finish_before_polling(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make every spawned process exit before `_run_bounded` first polls it (no timing)."""
+    real_popen = subprocess.Popen
+
+    def popen_then_wait(*args: Any, **kwargs: Any) -> "subprocess.Popen[bytes]":
+        proc = real_popen(*args, **kwargs)
+        proc.wait()
+        return proc
+
+    monkeypatch.setattr(builtin_local.subprocess, "Popen", popen_then_wait)
+
+
+def _emit(size: int) -> list[str]:
+    return [sys.executable, "-c", f"import sys; sys.stdout.write('x' * {size})"]
+
+
+def test_run_bounded_reports_truncation_when_the_process_exits_before_polling(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _finish_before_polling(monkeypatch)
+    code, out, _, truncated = builtin_local._run_bounded(_emit(20_000), repo, None, 5000)
+    assert code == 0  # it exited on its own; the polling loop never saw it
+    assert len(out) == 5000
+    assert truncated is True
+
+
+def test_run_bounded_does_not_report_truncation_at_exactly_the_cap(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _finish_before_polling(monkeypatch)
+    _, out, _, truncated = builtin_local._run_bounded(_emit(5000), repo, None, 5000)
+    assert len(out) == 5000
+    assert truncated is False
+
+
+def test_run_bounded_reports_truncation_one_byte_over_the_cap(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _finish_before_polling(monkeypatch)
+    _, out, _, truncated = builtin_local._run_bounded(_emit(5001), repo, None, 5000)
+    assert len(out) == 5000
+    assert truncated is True
+
+
 def test_run_bounded_reports_the_task_deadline_not_the_tool_limit(repo: Path) -> None:
     started = time.monotonic()
     with pytest.raises(ToolDeadlineError, match="task deadline"):

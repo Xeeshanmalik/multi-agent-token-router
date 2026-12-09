@@ -84,7 +84,9 @@ def _run_bounded(
     """Run `argv` (no shell) with a wall-clock limit and an output cap.
 
     Output goes to temp files, so a chatty process cannot fill memory; the process group is
-    killed on breach. Returns (exit code, stdout, stderr, stdout_truncated). Raises
+    killed on breach. Returns (exit code, stdout, stderr, stdout_truncated); stdout is cut at
+    `max_out` bytes and `stdout_truncated` is True whenever any byte was discarded, however the
+    process ended (stderr keeps only its first 2000 bytes and is diagnostic). Raises
     `ToolDeadlineError` if the task deadline cut it short, `ToolError` on the per-tool limit.
     """
     limit, by_deadline = _tool_limit(deadline)
@@ -112,6 +114,9 @@ def _run_bounded(
             time.sleep(0.005)
         if truncated:
             _kill(proc)
+        # The process has exited, so the file size is final. Judge truncation from it, not from
+        # what the polling loop happened to see: a process can finish between two polls.
+        truncated = os.fstat(out.fileno()).st_size > max_out
         out.seek(0)
         err.seek(0)
         stdout = out.read(max_out).decode("utf-8", errors="replace")
