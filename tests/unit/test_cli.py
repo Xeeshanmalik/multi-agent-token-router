@@ -27,7 +27,7 @@ def test_version() -> None:
 
 @pytest.mark.parametrize(
     "argv",
-    [["doctor", "--smoke"], ["run", "fix it"], ["stats"]],
+    [["run", "fix it"], ["stats"]],
 )
 def test_unbuilt_command_exits_not_implemented(argv: list[str]) -> None:
     result = runner.invoke(app, argv)
@@ -49,3 +49,17 @@ def test_invalid_gpu_rejected() -> None:
     result = runner.invoke(app, ["up", "--gpu", "rocm"])
     assert result.exit_code != 0
     assert result.exit_code != EXIT_NOT_IMPLEMENTED
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (["up", "--help"], "--profile"),
+        (["doctor", "--help"], "--bench"),
+        (["daemon", "--help"], "install"),
+    ],
+)
+def test_backend_commands_are_mounted(argv: list[str], expected: str) -> None:
+    result = runner.invoke(app, argv)
+    assert result.exit_code == 0
+    assert expected in result.output
