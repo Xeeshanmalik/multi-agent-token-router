@@ -12,7 +12,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from agentstack.config import GLOBAL_DIR, EngineName, GpuMode, deep_merge, read_yaml_mapping
 from agentstack.hardware import HardwareInfo
 
-DATA_DIR = Path(__file__).resolve().parents[2] / "data"
+
+def _data_dir() -> Path:
+    """Locate the bundled registry: inside the wheel, else `<repo>/data` (editable installs)."""
+    packaged = Path(__file__).resolve().parent / "data"
+    return packaged if packaged.is_dir() else Path(__file__).resolve().parents[2] / "data"
+
+
+DATA_DIR = _data_dir()
 USER_MODELS_PATH = GLOBAL_DIR / "models.yaml"
 HEADROOM_GB = 4.0
 DEFAULT_MODEL = "qwen4-35b-a3b"

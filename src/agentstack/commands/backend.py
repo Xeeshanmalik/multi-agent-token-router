@@ -1,7 +1,7 @@
 """Typer sub-app for the local model backend: `up`, `down`, `daemon ...`, `doctor`.
 
-Register with `app.add_typer(backend.app)` (commands merge into the top level) once the
-matching stubs in `cli.py` are removed.
+`agentstack.cli` mounts it with `app.add_typer(backend.app)`, so its commands sit at the top
+level.
 """
 
 import os
