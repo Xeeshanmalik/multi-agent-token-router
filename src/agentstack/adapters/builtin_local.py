@@ -226,7 +226,11 @@ class BuiltinLocalAdapter:
                 break
             try:
                 reply = self._client.chat(
-                    messages, effort=self._effort, schema=schema, cancel=self._cancel
+                    messages,
+                    effort=self._effort,
+                    schema=schema,
+                    cancel=self._cancel,
+                    deadline=start + task.timeout_s,
                 )
             except LocalClientError as exc:
                 note = str(exc)

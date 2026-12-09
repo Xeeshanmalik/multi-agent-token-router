@@ -60,7 +60,15 @@ class VllmBackend(BackendBase):
         return done.returncode == 0
 
     def _weights_present(self) -> bool:
-        return (HF_CACHE / f"models--{self.ref.replace('/', '--')}").is_dir()
+        """True only for a finished download: resolvable `.safetensors` and no `.incomplete` blob.
+
+        A bare `models--org--name` folder (config only, interrupted run) does not count, so vLLM
+        cannot fetch the missing weights without the consent prompt.
+        """
+        root = HF_CACHE / f"models--{self.ref.replace('/', '--')}"
+        if any((root / "blobs").glob("*.incomplete")):
+            return False
+        return any(p.exists() for p in (root / "snapshots").glob("*/*.safetensors"))
 
     def pending_downloads(self) -> list[Download]:
         """Return the image pull and the weights download that are still missing."""
