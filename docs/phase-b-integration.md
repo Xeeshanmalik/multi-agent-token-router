@@ -1,5 +1,22 @@
 # Phase B integration
 
+**Closeout status (2026-12-09): code integrated, offline verified, review cleared;
+live acceptance pending.** This does not mark the M1/M2 live acceptance criteria passed.
+
+Reviewed source: `d6d0043b07e58f10d503f289448a302da92e45f3`. The final reviewer reported
+**no remaining actionable findings** at that exact commit. The reviewer independently
+reproduced the 100 ms deadline case (~102.2 ms), FIFO ownership through blocked-reader
+cleanup, caller-thread streaming callbacks, and lossless paging of all five 1995-character
+lines. The reviewer did not rerun the coordinator's full test suite or wheel checks.
+
+Coordinator evidence for that source: 405 offline tests passed in 31.00 seconds; Ruff
+format/check passed; strict mypy passed for 36 source files; an offline built/installed wheel
+passed packaged-data, CLI-import, estimates and download-safe-default checks. No paid calls,
+live models, downloads, daemon installation or global installation were used for those checks.
+CI for the final closeout PR must be recorded from completed jobs, independently of this
+local evidence. All remaining checks and required consent are in
+[`phase-b-acceptance.md`](phase-b-acceptance.md).
+
 Base: `71e96c9` (`origin/main`, fetched 2026-12-09), which includes PR #12 and the
 B1/B3 fixes from PRs #10 and #11. Final integration branch:
 `integration/phase-b-final-review`. B2's remaining commit `63d6e28` is applied as `9165287`.
@@ -56,8 +73,8 @@ connections use HTTPX's trace extension to wake their socket; `Connection: close
 aborting one call cannot close a connection reused by another. User callbacks stay on the
 caller thread. The reviewer-style 100 ms deadline reproducer returned in 100.8 ms locally.
 
-The source is prepared for final read-only re-review. No source or test assertions were
-weakened to obtain a pass; new tests use mocks or the fake OpenAI server.
+The final re-review cleared `d6d0043` with no remaining actionable findings. No source or
+test assertions were weakened to obtain a pass; new tests use mocks or the fake OpenAI server.
 
 ## Verification of the combined code and review fixes
 
@@ -83,7 +100,7 @@ weakened to obtain a pass; new tests use mocks or the fake OpenAI server.
   without consent.
 - Real Codex error, Qwen output and Gemini fixtures are missing. Existing agy error fixtures
   are synthetic. Live smoke checks require explicit consent and have not been run here.
-- Final review and the live acceptance checks above remain outstanding. Offline integration
-  verification is complete; passing tests alone do not establish full milestone acceptance.
+- Final code review and offline integration verification are complete. The live acceptance
+  checks above remain outstanding; passing tests does not establish full milestone acceptance.
   No paid calls, image pulls, model downloads, daemon installation or global installs are
   authorized by the integration go-ahead alone.
