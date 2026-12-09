@@ -1,0 +1,8 @@
+[
+  {
+    "type": "result",
+    "is_error": true,
+    "result": "401 invalid api key",
+    "session_id": "q-2"
+  }
+]

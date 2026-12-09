@@ -1,0 +1,1 @@
+Error: unknown model slug "nope-1". Run `agy models` to list models.

@@ -1,0 +1,24 @@
+[
+  {
+    "type": "system",
+    "session_id": "q-1"
+  },
+  {
+    "type": "result",
+    "is_error": false,
+    "result": "done",
+    "structured_output": {
+      "status": "done",
+      "summary": "Added docstring to add().",
+      "files_changed": [
+        "a.py"
+      ],
+      "followups": []
+    },
+    "session_id": "q-1",
+    "usage": {
+      "input_tokens": 800,
+      "output_tokens": 150
+    }
+  }
+]
