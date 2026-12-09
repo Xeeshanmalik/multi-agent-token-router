@@ -1,6 +1,7 @@
 """Built-in local worker: path confinement, patching and the tool loop (MockTransport only)."""
 
 import json
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -57,8 +58,12 @@ def test_read_file_numbers_lines(repo: Path) -> None:
     assert read_file(repo, "a.py") == "1: x = 1"
 
 
-def test_search_finds_match_and_refuses_outside(repo: Path) -> None:
+@pytest.mark.skipif(shutil.which("rg") is None, reason="ripgrep is not installed")
+def test_search_finds_match(repo: Path) -> None:
     assert "a.py:1:x = 1" in search(repo, "x = 1")
+
+
+def test_search_refuses_path_outside(repo: Path) -> None:
     with pytest.raises(ToolError, match="outside"):
         search(repo, "secret", "..")
 
