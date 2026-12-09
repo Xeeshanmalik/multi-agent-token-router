@@ -1,0 +1,2 @@
+{"type":"thread.started","thread_id":"019aaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}
+{"type":"turn.failed","error":{"message":"rate limit reached, try again later"}}

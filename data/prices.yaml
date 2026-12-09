@@ -1,0 +1,7 @@
+# Per-model token prices (USD per million tokens), used only to estimate cost when a CLI does
+# not report one. EMPTY ON PURPOSE: official rates for the current models could not be verified
+# (search results conflicted), so no number is invented. With no entry, cost_usd stays None.
+# Format, one entry per model id passed to an adapter:
+#   models:
+#     <model-id>: {input_per_mtok: 0.0, cached_input_per_mtok: 0.0, output_per_mtok: 0.0}
+models: {}

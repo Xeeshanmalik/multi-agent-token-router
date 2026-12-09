@@ -1,0 +1,4 @@
+{"type":"thread.started","thread_id":"019aaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"ignored, the -o file wins"}}
+{"type":"turn.completed","usage":{"input_tokens":2000,"cached_input_tokens":1500,"output_tokens":150}}

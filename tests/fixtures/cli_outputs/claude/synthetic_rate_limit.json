@@ -1,0 +1,1 @@
+{"type":"result","subtype":"error","is_error":true,"result":"API Error: 429 rate limit exceeded","session_id":"11111111-2222-3333-4444-555555555555","usage":{"input_tokens":5,"output_tokens":0}}
