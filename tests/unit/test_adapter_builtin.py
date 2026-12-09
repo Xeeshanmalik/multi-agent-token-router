@@ -4,7 +4,8 @@ import json
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -17,7 +18,9 @@ from agentstack.adapters.builtin_local import (
     resolve_inside,
     search,
 )
+from agentstack.backends.base import BackendBase
 from agentstack.contracts import Adapter, TaskSpec
+from agentstack.llm.local_client import LocalClient
 
 TASK = TaskSpec(id="b1", text="change x to 2")
 PATCH = "--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n"
@@ -96,48 +99,83 @@ def test_apply_patch_refuses_symlink_creation(repo: Path) -> None:
         apply_patch(repo, patch)
 
 
-def _reply(message: dict[str, Any]) -> httpx.Response:
-    return httpx.Response(
-        200,
-        json={
-            "choices": [{"message": message}],
-            "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+def _sse(text: str, tokens: tuple[int, int] = (10, 5)) -> httpx.Response:
+    chunks = [
+        {"choices": [{"delta": {"content": text}, "finish_reason": None}]},
+        {
+            "choices": [{"delta": {}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": tokens[0], "completion_tokens": tokens[1]},
         },
-    )
+    ]
+    body = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
+    return httpx.Response(200, content=body.encode(), headers={"content-type": "text/event-stream"})
 
 
-def _call(call_id: str, name: str, args: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "role": "assistant",
-        "content": None,
-        "tool_calls": [{"id": call_id, "function": {"name": name, "arguments": json.dumps(args)}}],
+def act(tool: str, **fields: Any) -> httpx.Response:
+    """A model turn: one action with every unused field left empty."""
+    base: dict[str, Any] = {
+        "tool": tool,
+        "path": "",
+        "start": 0,
+        "end": 0,
+        "pattern": "",
+        "patch": "",
+        "status": "done",
+        "summary": "",
+        "files_changed": [],
+        "followups": [],
     }
+    return _sse(json.dumps({**base, **fields}))
 
 
-def make_adapter(repo: Path, replies: list[httpx.Response], seen: list[Any]) -> BuiltinLocalAdapter:
+def make_adapter(
+    repo: Path, replies: list[httpx.Response], seen: list[Any], healthy: bool = True
+) -> BuiltinLocalAdapter:
     queue = list(replies)
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(json.loads(request.content))
         return queue.pop(0)
 
-    client = httpx.Client(transport=httpx.MockTransport(handler))
-    return BuiltinLocalAdapter(model="m", client=client, runs_dir=repo.parent / "runs")
+    client = LocalClient(
+        "http://127.0.0.1:8000/v1",
+        "m",
+        lambda effort: {"reasoning_effort": effort},
+        transport=httpx.MockTransport(handler),
+        retries=0,
+        sleep=lambda _s: None,
+    )
+    return BuiltinLocalAdapter(client, lambda: healthy, runs_dir=repo.parent / "runs")
 
 
 def test_satisfies_adapter_protocol(repo: Path) -> None:
     assert isinstance(make_adapter(repo, [], []), Adapter)
 
 
+def test_available_delegates_to_health_check(repo: Path) -> None:
+    assert make_adapter(repo, [], [], healthy=True).available()
+    assert not make_adapter(repo, [], [], healthy=False).available()
+
+
+def test_from_backend_builds_a_client(repo: Path) -> None:
+    backend = SimpleNamespace(
+        endpoint=lambda: "http://127.0.0.1:8000/v1",
+        model_id=lambda: "qwen-test",
+        reasoning_params=lambda effort: {"reasoning_effort": effort},
+        health=lambda: True,
+    )
+    adapter = BuiltinLocalAdapter.from_backend(cast(BackendBase, backend), runs_dir=repo.parent)
+    assert adapter.available()
+
+
 def test_tool_loop_patches_and_finishes(repo: Path) -> None:
-    finish = {"status": "done", "summary": "set x to 2", "files_changed": [], "followups": []}
     seen: list[Any] = []
     adapter = make_adapter(
         repo,
         [
-            _reply(_call("1", "read_file", {"path": "a.py"})),
-            _reply(_call("2", "apply_patch", {"patch": PATCH})),
-            _reply(_call("3", "finish", finish)),
+            act("read_file", path="a.py"),
+            act("apply_patch", patch=PATCH),
+            act("finish", summary="set x to 2"),
         ],
         seen,
     )
@@ -148,66 +186,84 @@ def test_tool_loop_patches_and_finishes(repo: Path) -> None:
     assert (result.tokens_in, result.tokens_out) == (30, 15)
     assert (repo / "a.py").read_text() == "x = 2\n"
     assert seen[0]["reasoning_effort"] == "low"
+    assert seen[0]["response_format"]["json_schema"]["schema"]["properties"]["tool"]["enum"]
+
+
+def test_tool_results_are_fed_back_as_user_messages(repo: Path) -> None:
+    seen: list[Any] = []
+    adapter = make_adapter(repo, [act("read_file", path="a.py"), act("finish", summary="s")], seen)
+    adapter.run(TASK, repo, readonly=True, resume=None)
+    last = seen[1]["messages"][-1]
+    assert last["role"] == "user"
+    assert "1: x = 1" in last["content"]
 
 
 def test_out_of_dir_tool_call_returns_error_to_model(repo: Path) -> None:
-    finish = {"status": "failed", "summary": "blocked", "files_changed": [], "followups": []}
     seen: list[Any] = []
     adapter = make_adapter(
         repo,
         [
-            _reply(_call("1", "read_file", {"path": "../outside.txt"})),
-            _reply(_call("2", "finish", finish)),
+            act("read_file", path="../outside.txt"),
+            act("finish", status="failed", summary="blocked"),
         ],
         seen,
     )
     result = adapter.run(TASK, repo, readonly=False, resume=None)
-    tool_msg = seen[1]["messages"][-1]
-    assert tool_msg["role"] == "tool"
-    assert "outside the task directory" in tool_msg["content"]
-    assert "secret" not in tool_msg["content"]
+    content = seen[1]["messages"][-1]["content"]
+    assert "outside the task directory" in content
+    assert "secret" not in content
     assert not result.ok
 
 
-def test_readonly_hides_apply_patch_and_refuses_it(repo: Path) -> None:
-    finish = {"status": "done", "summary": "ok", "files_changed": [], "followups": []}
+def test_readonly_schema_omits_apply_patch_and_refuses_it(repo: Path) -> None:
     seen: list[Any] = []
     adapter = make_adapter(
-        repo,
-        [_reply(_call("1", "apply_patch", {"patch": PATCH})), _reply(_call("2", "finish", finish))],
-        seen,
+        repo, [act("apply_patch", patch=PATCH), act("finish", summary="gave up")], seen
     )
     adapter.run(TASK, repo, readonly=True, resume=None)
-    names = [t["function"]["name"] for t in seen[0]["tools"]]
-    assert "apply_patch" not in names
+    enum = seen[0]["response_format"]["json_schema"]["schema"]["properties"]["tool"]["enum"]
+    assert "apply_patch" not in enum
+    assert "Invalid action" in seen[1]["messages"][-1]["content"]
     assert (repo / "a.py").read_text() == "x = 1\n"
 
 
-def test_plain_json_answer_without_finish_is_accepted(repo: Path) -> None:
-    text = '```json\n{"status":"done","summary":"s","files_changed":[],"followups":[]}\n```'
-    adapter = make_adapter(repo, [_reply({"role": "assistant", "content": text})], [])
+def test_invalid_json_gets_a_corrective_message_and_the_loop_continues(repo: Path) -> None:
+    seen: list[Any] = []
+    adapter = make_adapter(repo, [_sse("not json"), act("finish", summary="ok")], seen)
     assert adapter.run(TASK, repo, readonly=True, resume=None).ok
+    assert "Invalid action" in seen[1]["messages"][-1]["content"]
 
 
 def test_rate_limit_and_server_down_are_classified(repo: Path) -> None:
-    limited = make_adapter(repo, [httpx.Response(429, text="rate limit")], [])
+    limited = make_adapter(repo, [httpx.Response(429)], [])
     assert limited.run(TASK, repo, False, None).error_kind == "rate_limit"
 
     def boom(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("refused")
 
-    down = BuiltinLocalAdapter(
-        model="m",
-        client=httpx.Client(transport=httpx.MockTransport(boom)),
-        runs_dir=repo.parent / "runs",
+    client = LocalClient(
+        "http://127.0.0.1:8000/v1",
+        "m",
+        lambda effort: {},
+        transport=httpx.MockTransport(boom),
+        retries=0,
     )
+    down = BuiltinLocalAdapter(client, lambda: False, runs_dir=repo.parent / "runs")
     assert down.run(TASK, repo, False, None).error_kind == "crash"
 
 
 def test_turn_cap_stops_the_loop(repo: Path) -> None:
-    replies = [_reply(_call(str(i), "read_file", {"path": "a.py"})) for i in range(3)]
+    replies = [act("read_file", path="a.py") for _ in range(3)]
     adapter = make_adapter(repo, replies, [])
     adapter._max_turns = 3
     result = adapter.run(TASK, repo, readonly=True, resume=None)
     assert result.error_kind == "crash"
     assert "turns" in result.summary
+
+
+def test_deadline_stops_before_calling_the_model(repo: Path) -> None:
+    seen: list[Any] = []
+    adapter = make_adapter(repo, [], seen)
+    task = TaskSpec(id="b1", text="x", timeout_s=1e-9)
+    assert adapter.run(task, repo, False, None).error_kind == "timeout"
+    assert seen == []
