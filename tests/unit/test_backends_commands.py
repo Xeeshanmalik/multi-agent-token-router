@@ -4,6 +4,7 @@ import pytest
 from typer.testing import CliRunner
 
 from agentstack.commands import backend as cmd
+from agentstack.commands.smoke import SmokeResult
 from agentstack.hardware import HardwareInfo
 from agentstack.models import DATA_DIR, load_registry
 
@@ -65,9 +66,21 @@ def test_doctor_reports_hardware_and_recommendation(monkeypatch: pytest.MonkeyPa
     assert "mac-32" in result.output
 
 
-def test_doctor_smoke_is_not_built_yet(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_doctor_smoke_runs_checks(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cmd, "detect", lambda: _hw(free=30))
-    assert runner.invoke(cmd.app, ["doctor", "--smoke"]).exit_code == cmd.EXIT_NOT_IMPLEMENTED
+    monkeypatch.setattr(cmd, "run_smoke", lambda *_a, **_kw: [SmokeResult("codex", "passed", "ok")])
+    result = runner.invoke(cmd.app, ["doctor", "--smoke"])
+    assert result.exit_code == 0
+    assert "codex: passed" in result.output
+
+
+@pytest.mark.parametrize("status", ["declined", "failed"])
+def test_doctor_smoke_returns_failure_when_checks_do_not_pass(
+    monkeypatch: pytest.MonkeyPatch, status: str
+) -> None:
+    monkeypatch.setattr(cmd, "detect", lambda: _hw(free=30))
+    monkeypatch.setattr(cmd, "run_smoke", lambda *_a, **_kw: [SmokeResult("codex", status, "no")])
+    assert runner.invoke(cmd.app, ["doctor", "--smoke"]).exit_code == 1
 
 
 def test_bench_needs_a_running_server(monkeypatch: pytest.MonkeyPatch) -> None:

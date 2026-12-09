@@ -3,6 +3,11 @@
 Script one `FakeOutcome` per call (consumed in order; `default` once the script is empty).
 A `pass`/`fail` outcome can write `files` into the run directory, so a real verify command
 sees real changes. Outcomes can also be loaded from JSON fixtures.
+
+Read-only runs (`readonly=True`) behave like a real read-only agent: nothing is ever written
+and `files_changed` is always empty. An outcome that would have changed files (`files` or
+`files_changed`) is refused with `tool_denied`, so orchestrator tests can see a read-only
+task that tried to write. Outcomes without file changes replay unchanged.
 """
 
 import tempfile
@@ -95,15 +100,23 @@ class FakeAdapter:
             self.calls.append(FakeCall(task.id, cwd, readonly, resume))
             number = len(self.calls)
         error = _ERROR_KINDS.get(outcome.kind, "none")
+        wants_write = bool(outcome.files or outcome.files_changed)
+        denied = readonly and wants_write and error == "none"
+        if denied:
+            error = "tool_denied"
         written = self._write_files(outcome, cwd) if error == "none" else []
-        files_changed = written or (outcome.files_changed or [])
+        files_changed = [] if readonly else written or (outcome.files_changed or [])
         raw_path = self._runs_dir / task.id / f"attempt-{number}"
         raw_path.mkdir(parents=True, exist_ok=True)
         (raw_path / "outcome.json").write_text(outcome.model_dump_json(), encoding="utf-8")
         duration = task.timeout_s if outcome.kind == "timeout" else outcome.duration_s
         return AgentResult(
-            ok=outcome.kind == "pass",
-            summary=truncate_words(outcome.summary or f"fake {outcome.kind}"),
+            ok=outcome.kind == "pass" and not denied,
+            summary=truncate_words(
+                "read-only run refused to change files"
+                if denied
+                else outcome.summary or f"fake {outcome.kind}"
+            ),
             files_changed=files_changed,
             followups=outcome.followups,
             session_id=outcome.session_id or resume or f"fake-{self.name}-{number}",

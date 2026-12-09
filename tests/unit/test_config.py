@@ -114,3 +114,30 @@ def test_invalid_yaml_rejected(tmp_path: Path) -> None:
     _write(tmp_path / "agentstack.yaml", "gpu: [unclosed\n")
     with pytest.raises(ConfigError):
         load_config(tmp_path, global_path=tmp_path / "absent.yaml")
+
+
+def test_global_trust_matches_canonical_repo_only(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to(repo, target_is_directory=True)
+    global_cfg = _write(tmp_path / "global.yaml", f"trusted_repos: ['{repo}']\n")
+    cfg = load_config(repo, global_path=global_cfg)
+    assert cfg.is_repo_trusted(alias)
+    assert not cfg.is_repo_trusted(repo / "child")
+
+
+def test_repositories_cannot_grant_themselves_trust(tmp_path: Path) -> None:
+    _write(tmp_path / "agentstack.yaml", f"trusted_repos: ['{tmp_path}']\n")
+    with pytest.raises(ConfigError, match="only in the global"):
+        load_config(tmp_path, global_path=tmp_path / "absent.yaml")
+
+
+def test_overrides_cannot_grant_trust(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="only in the global"):
+        load_config(overrides={"trusted_repos": [str(tmp_path)]}, global_path=tmp_path / "none")
+
+
+def test_trusted_repo_paths_must_be_absolute() -> None:
+    with pytest.raises(ValidationError, match="absolute"):
+        Config(trusted_repos=[Path("relative")])

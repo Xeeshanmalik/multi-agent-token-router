@@ -163,5 +163,9 @@ class GoogleAdapter:
             session_id=parsed_out.session_id if parsed_out else None,
             tokens_in=parsed_out.tokens_in if parsed_out else None,
             tokens_out=parsed_out.tokens_out if parsed_out else None,
-            cost_usd=None,
+            cost_usd=common.estimate_cost(
+                self._model,
+                parsed_out.tokens_in if parsed_out else None,
+                parsed_out.tokens_out if parsed_out else None,
+            ),
         )

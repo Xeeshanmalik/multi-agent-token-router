@@ -35,9 +35,40 @@ def test_download_is_listed_when_no_gguf_cached(
     assert item.size_gb == 21.0
 
 
-def test_no_download_when_gguf_cached(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+GGUF = "Qwen_Qwen4-35B-A3B-GGUF_qwen4-35b-a3b-Q4_K_M.gguf"
+
+
+def _cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
     cache = tmp_path / "cache"
     cache.mkdir()
-    (cache / "model.gguf").write_bytes(b"x")
+    for name in names:
+        (cache / name).write_bytes(b"x")
     monkeypatch.setattr(llamacpp, "CACHE_DIRS", (cache,))
+
+
+def test_no_download_when_the_exact_gguf_is_cached(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _cache(tmp_path, monkeypatch, GGUF)
     assert LlamaCppBackend(REF, tmp_path).pending_downloads() == []
+
+
+def test_another_models_gguf_does_not_skip_consent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _cache(tmp_path, monkeypatch, "ggml-org_gemma-3-1b-it-GGUF_gemma-3-1b-it-Q4_K_M.gguf")
+    assert LlamaCppBackend(REF, tmp_path, 21.0).pending_downloads() != []
+
+
+def test_other_quantization_does_not_skip_consent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _cache(tmp_path, monkeypatch, GGUF.replace("Q4_K_M", "Q8_0"))
+    assert LlamaCppBackend(REF, tmp_path, 21.0).pending_downloads() != []
+
+
+def test_partial_download_does_not_skip_consent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _cache(tmp_path, monkeypatch, GGUF + ".downloadInProgress")
+    assert LlamaCppBackend(REF, tmp_path, 21.0).pending_downloads() != []

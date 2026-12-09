@@ -1,8 +1,12 @@
 """Built-in local worker: path confinement, patching and the tool loop (MockTransport only)."""
 
 import json
+import os
 import shutil
 import subprocess
+import sys
+import time
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -10,8 +14,10 @@ from typing import Any, cast
 import httpx
 import pytest
 
+from agentstack.adapters import builtin_local
 from agentstack.adapters.builtin_local import (
     BuiltinLocalAdapter,
+    ToolDeadlineError,
     ToolError,
     apply_patch,
     read_file,
@@ -20,7 +26,7 @@ from agentstack.adapters.builtin_local import (
 )
 from agentstack.backends.base import BackendBase
 from agentstack.contracts import Adapter, TaskSpec
-from agentstack.llm.local_client import LocalClient
+from agentstack.llm.local_client import ChatResult, DeadlineExceededError, LocalClient
 
 TASK = TaskSpec(id="b1", text="change x to 2")
 PATCH = "--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n"
@@ -111,8 +117,8 @@ def _sse(text: str, tokens: tuple[int, int] = (10, 5)) -> httpx.Response:
     return httpx.Response(200, content=body.encode(), headers={"content-type": "text/event-stream"})
 
 
-def act(tool: str, **fields: Any) -> httpx.Response:
-    """A model turn: one action with every unused field left empty."""
+def action_text(tool: str, **fields: Any) -> str:
+    """One model action as JSON, with every unused field left empty."""
     base: dict[str, Any] = {
         "tool": tool,
         "path": "",
@@ -125,7 +131,12 @@ def act(tool: str, **fields: Any) -> httpx.Response:
         "files_changed": [],
         "followups": [],
     }
-    return _sse(json.dumps({**base, **fields}))
+    return json.dumps({**base, **fields})
+
+
+def act(tool: str, **fields: Any) -> httpx.Response:
+    """A model turn as an SSE response."""
+    return _sse(action_text(tool, **fields))
 
 
 def make_adapter(
@@ -267,3 +278,263 @@ def test_deadline_stops_before_calling_the_model(repo: Path) -> None:
     task = TaskSpec(id="b1", text="x", timeout_s=1e-9)
     assert adapter.run(task, repo, False, None).error_kind == "timeout"
     assert seen == []
+
+
+# -- bounded reads and processes ----------------------------------------------------------------
+
+
+def test_read_file_output_is_capped_with_a_continue_hint(repo: Path) -> None:
+    (repo / "big.txt").write_text("\n".join(f"line {i}" for i in range(5000)) + "\n")
+    out = read_file(repo, "big.txt")
+    assert len(out) < builtin_local._MAX_TOOL_OUTPUT + 200
+    assert "[truncated: call read_file again with start=" in out
+    next_line = int(out.rsplit("start=", 1)[1].rstrip("]"))
+    resumed = read_file(repo, "big.txt", next_line, next_line)
+    assert resumed == f"{next_line}: line {next_line - 1}"
+
+
+def test_read_file_clips_an_overlong_line(repo: Path) -> None:
+    (repo / "wide.txt").write_text("x" * 50_000 + "\n")
+    assert len(read_file(repo, "wide.txt")) < builtin_local._MAX_LINE_CHARS + 20
+
+
+def test_read_file_refuses_binary_files(repo: Path) -> None:
+    (repo / "blob.bin").write_bytes(b"\x00\x01\x02" * 100)
+    with pytest.raises(ToolError, match="binary"):
+        read_file(repo, "blob.bin")
+
+
+def test_read_file_scan_is_bounded_and_says_so(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(builtin_local, "_MAX_SCAN_BYTES", 200)
+    (repo / "long.txt").write_text("\n".join(f"row {i}" for i in range(500)) + "\n")
+    out = read_file(repo, "long.txt")
+    assert "later lines are not readable" in out
+    assert "row 499" not in out
+
+
+def test_read_file_past_the_end_is_empty(repo: Path) -> None:
+    assert read_file(repo, "a.py", 50, 60) == ""
+
+
+def test_read_file_refuses_a_fifo_instead_of_blocking(repo: Path) -> None:
+    os.mkfifo(repo / "pipe")
+    with pytest.raises(ToolError, match="not a file"):
+        read_file(repo, "pipe")
+
+
+@pytest.mark.skipif(shutil.which("rg") is None, reason="ripgrep is not installed")
+def test_search_output_is_capped(repo: Path) -> None:
+    for i in range(300):
+        (repo / f"f{i}.txt").write_text("needle " + "x" * 200 + "\n")
+    out = search(repo, "needle")
+    assert len(out) < builtin_local._MAX_TOOL_OUTPUT + 200
+    assert out.endswith("[output truncated]")
+
+
+def test_run_bounded_kills_a_process_that_outlives_the_tool_limit(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(builtin_local, "_TOOL_TIMEOUT_S", 0.2)
+    started = time.monotonic()
+    with pytest.raises(ToolError, match="timed out"):
+        builtin_local._run_bounded(
+            [sys.executable, "-c", "import time; time.sleep(30)"], repo, None, 1000
+        )
+    assert time.monotonic() - started < 5
+
+
+def test_run_bounded_stops_a_chatty_process_at_the_output_cap(repo: Path) -> None:
+    script = "while True: print('x' * 1000)"
+    started = time.monotonic()
+    code, out, _, truncated = builtin_local._run_bounded(
+        [sys.executable, "-c", script], repo, None, 5000
+    )
+    assert truncated
+    assert len(out) <= 5000
+    assert code != 0
+    assert time.monotonic() - started < 5
+
+
+def _finish_before_polling(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make every spawned process exit before `_run_bounded` first polls it (no timing)."""
+    real_popen = subprocess.Popen
+
+    def popen_then_wait(*args: Any, **kwargs: Any) -> "subprocess.Popen[bytes]":
+        proc = real_popen(*args, **kwargs)
+        proc.wait()
+        return proc
+
+    monkeypatch.setattr(builtin_local.subprocess, "Popen", popen_then_wait)
+
+
+def _emit(size: int) -> list[str]:
+    return [sys.executable, "-c", f"import sys; sys.stdout.write('x' * {size})"]
+
+
+def test_run_bounded_reports_truncation_when_the_process_exits_before_polling(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _finish_before_polling(monkeypatch)
+    code, out, _, truncated = builtin_local._run_bounded(_emit(20_000), repo, None, 5000)
+    assert code == 0  # it exited on its own; the polling loop never saw it
+    assert len(out) == 5000
+    assert truncated is True
+
+
+def test_run_bounded_does_not_report_truncation_at_exactly_the_cap(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _finish_before_polling(monkeypatch)
+    _, out, _, truncated = builtin_local._run_bounded(_emit(5000), repo, None, 5000)
+    assert len(out) == 5000
+    assert truncated is False
+
+
+def test_run_bounded_reports_truncation_one_byte_over_the_cap(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _finish_before_polling(monkeypatch)
+    _, out, _, truncated = builtin_local._run_bounded(_emit(5001), repo, None, 5000)
+    assert len(out) == 5000
+    assert truncated is True
+
+
+def test_run_bounded_reports_the_task_deadline_not_the_tool_limit(repo: Path) -> None:
+    started = time.monotonic()
+    with pytest.raises(ToolDeadlineError, match="task deadline"):
+        builtin_local._run_bounded(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            repo,
+            time.monotonic() + 0.2,
+            1000,
+        )
+    assert time.monotonic() - started < 5
+
+
+PAST_DEADLINE_CALLS: dict[str, Callable[[Path, float], str]] = {
+    "read_file": lambda root, past: read_file(root, "a.py", deadline=past),
+    "search": lambda root, past: search(root, "x", deadline=past),
+    "apply_patch": lambda root, past: apply_patch(root, PATCH, deadline=past),
+}
+
+
+@pytest.mark.parametrize("tool", sorted(PAST_DEADLINE_CALLS))
+def test_tools_refuse_to_start_after_the_deadline(repo: Path, tool: str) -> None:
+    call = PAST_DEADLINE_CALLS[tool]
+    with pytest.raises(ToolDeadlineError):
+        call(repo, time.monotonic() - 1)
+    assert (repo / "a.py").read_text() == "x = 1\n"
+
+
+def test_apply_patch_refuses_an_oversized_patch(repo: Path) -> None:
+    huge = PATCH + "+" + "y" * (builtin_local._MAX_PATCH_BYTES + 1) + "\n"
+    with pytest.raises(ToolError, match="larger than"):
+        apply_patch(repo, huge)
+
+
+# -- task deadline through the model and tools --------------------------------------------------
+
+
+class StubClient:
+    """Stands in for LocalClient: scripted replies (text or an exception), calls recorded."""
+
+    model = "stub"
+
+    def __init__(self, replies: list[str | Exception]) -> None:
+        self.replies = list(replies)
+        self.calls: list[dict[str, Any]] = []
+
+    def chat(self, messages: list[dict[str, str]], **kwargs: Any) -> ChatResult:
+        self.calls.append({"messages": [dict(m) for m in messages], **kwargs})
+        item = self.replies.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return ChatResult(text=item, usage=None, duration_s=0.0)
+
+
+def stub_adapter(repo: Path, client: StubClient) -> BuiltinLocalAdapter:
+    return BuiltinLocalAdapter(cast(LocalClient, client), lambda: True, runs_dir=repo.parent / "r")
+
+
+def test_every_model_turn_gets_the_same_absolute_task_deadline(repo: Path) -> None:
+    client = StubClient(
+        [action_text("read_file", path="a.py"), action_text("finish", summary="ok")]
+    )
+    before = time.monotonic()
+    stub_adapter(repo, client).run(TaskSpec(id="d", text="x", timeout_s=60), repo, True, None)
+    deadlines = {call["deadline"] for call in client.calls}
+    assert len(deadlines) == 1
+    assert before + 60 <= deadlines.pop() <= time.monotonic() + 60
+
+
+def test_a_client_deadline_error_ends_the_run_as_a_timeout(repo: Path) -> None:
+    client = StubClient([DeadlineExceededError("budget gone")])
+    result = stub_adapter(repo, client).run(TASK, repo, False, None)
+    assert result.error_kind == "timeout"
+    assert result.ok is False
+
+
+def test_a_task_deadline_hit_inside_a_tool_ends_the_run_as_a_timeout(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def out_of_time(*_a: Any, **_k: Any) -> str:
+        raise ToolDeadlineError("task deadline reached during rg")
+
+    monkeypatch.setattr(builtin_local, "search", out_of_time)
+    client = StubClient([action_text("search", pattern="x"), action_text("finish")])
+    result = stub_adapter(repo, client).run(TASK, repo, True, None)
+    assert result.error_kind == "timeout"
+    assert len(client.calls) == 1
+
+
+def test_a_silent_model_cannot_outlast_the_task_timeout(repo: Path) -> None:
+    from fake_openai_server import FakeOpenAIServer
+
+    with FakeOpenAIServer() as server:
+        server.first_byte_delay_s = 10.0
+        client = LocalClient(server.endpoint, server.model, lambda e: {}, timeout_s=300)
+        adapter = BuiltinLocalAdapter(client, lambda: True, runs_dir=repo.parent / "r")
+        started = time.monotonic()
+        result = adapter.run(TaskSpec(id="s", text="x", timeout_s=0.5), repo, False, None)
+    assert result.error_kind == "timeout"
+    assert time.monotonic() - started < 4
+
+
+# -- tool failures are normalized ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("raised", "shown"),
+    [
+        (PermissionError("nope"), "error: read_file failed (PermissionError)"),
+        (
+            UnicodeDecodeError("utf-8", b"", 0, 1, "bad"),
+            "error: read_file failed (UnicodeDecodeError)",
+        ),
+        (subprocess.SubprocessError("boom"), "error: read_file failed (SubprocessError)"),
+    ],
+)
+def test_unexpected_tool_exceptions_become_model_visible_errors(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, raised: Exception, shown: str
+) -> None:
+    def explode(*_a: Any, **_k: Any) -> str:
+        raise raised
+
+    monkeypatch.setattr(builtin_local, "read_file", explode)
+    client = StubClient([action_text("read_file", path="a.py"), action_text("finish", summary="s")])
+    result = stub_adapter(repo, client).run(TASK, repo, True, None)
+    assert shown in client.calls[1]["messages"][-1]["content"]
+    assert result.ok is True
+
+
+def test_a_missing_binary_is_reported_not_raised(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(builtin_local.shutil, "which", lambda _n: "/bin/rg")
+    monkeypatch.setattr(
+        builtin_local, "_run_bounded", lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError())
+    )
+    adapter_out = BuiltinLocalAdapter._dispatch(
+        repo, builtin_local._Action.model_validate_json(action_text("search", pattern="x")), True
+    )
+    assert adapter_out == "error: search failed (FileNotFoundError)"

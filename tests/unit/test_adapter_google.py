@@ -171,6 +171,17 @@ def test_gemini_argv_and_fenced_result(repo: Path, monkeypatch: pytest.MonkeyPat
     assert (result.tokens_in, result.tokens_out) == (900, 200)
 
 
+def test_known_google_model_gets_a_token_cost_estimate(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stub = Stub((FIXTURES / "gemini" / "success.json").read_text())
+    adapter = GoogleAdapter(
+        agent=GoogleAgent.GEMINI, model="gemini-3.5-flash-lite", runs_dir=repo.parent / "runs"
+    )
+    result = run(repo, monkeypatch, stub, adapter, readonly=True)
+    assert result.cost_usd == pytest.approx((900 * 0.3 + 200 * 2.5) / 1_000_000)
+
+
 def test_prompt_points_at_brief_without_inlining_it(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

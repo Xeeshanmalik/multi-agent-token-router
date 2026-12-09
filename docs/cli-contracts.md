@@ -103,3 +103,43 @@ this file, not against BUILD_PROMPT §2.
 - **36 GB RAM** puts this Mac in the "Mac 32 GB → Qwen4 4-bit, 32k, benchmark first" profile,
   not ≥48 GB. A 4-bit 35B MoE plus the ~20.5B N-gram table may not leave the memory guard's
   4 GB headroom; M1 must measure before choosing between it and a smaller Qwen.
+
+## Integration update (2026-12-09)
+
+- Toolchain rechecked: git 2.56.1, uv 0.13.13, ruff 0.17.6, mypy 2.4.1, pytest 9.2.0.
+  `uv build --help` confirms `--wheel`, `--out-dir`, and `--offline`.
+- `codex exec resume --help` confirms `--output-schema`, `--json`, `-o`, `-m`, and `-c`;
+  no `-s` sandbox option. The adapter uses `-c sandbox_mode=...` on resume.
+- Earlier "not confirmable" notes are historical. Recorded Claude success/budget failure,
+  Codex success, and agy success fixtures now exist. Codex error, Qwen real output, Gemini,
+  and CUDA remain unverified. No live calls or model downloads were made in this integration.
+- `doctor --smoke [--yes]` is now implemented. It checks each installed CLI in a scratch git
+  repository, uses read-only mappings, asks consent per call, and preserves raw artifacts in
+  `.agentstack/runs/`. Missing CLIs or a stopped local model are reported as skipped. Declined
+  or failed checks exit 1. `--yes` authorizes live calls; it is not used by offline tests.
+- Global-only `trusted_repos` holds exact canonical repository paths, default empty. The
+  scratch repository is untrusted, so Claude uses its existing `--bare` behavior.
+- Shared `next_run_dir` now returns absolute paths, rejects task-path escapes, and allocates
+  attempts atomically. B2 can rely on it for paths passed to child processes. Run artifacts
+  under `.agentstack/` are excluded from git-derived `files_changed`.
+- Pytest now exposes `tests/fixtures` on its import path; agents may import
+  `fake_openai_server` directly. CI installs ripgrep so the search test runs on both platforms.
+
+## Integration pricing
+
+`data/prices.yaml` contains exact model IDs with USD rates per million tokens, checked
+2026-12-09 against primary sources:
+
+- [Claude pricing](https://platform.claude.com/docs/en/about-claude/pricing): Opus 5.5 and
+  Sonnet 5.5 input, output, and cache-hit rates.
+- [OpenAI pricing](https://developers.openai.com/api/docs/pricing): GPT-6.2 Astra and Sol
+  Standard short-context input, output, and cached-input rates.
+- [GPT-5-Codex model reference](https://developers.openai.com/api/docs/models/gpt-5-codex):
+  historical rates for replaying usage records; the reference marks this model shut down.
+- [Gemini pricing](https://aistudio.google.com/docs/pricing#gemini-3.5-flash-lite): Gemini 3.5
+  Flash-Lite Standard input, output, and cached-input rates.
+
+These are API list-price estimates, not subscription charges or budget guarantees. CLI-reported
+USD takes precedence. Unspecified models and aliases stay `None`; agy aliases are not silently
+mapped to Gemini API models. Cache-write premiums, tool/storage charges, regional uplifts,
+service-tier changes and long-context uplifts are not represented by this simple table.

@@ -3,6 +3,7 @@
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -67,6 +68,36 @@ def test_next_run_dir_numbers_attempts(tmp_path: Path) -> None:
     assert common.next_run_dir(tmp_path, "t1").name == "2"
 
 
+def test_next_run_dir_is_absolute_for_child_processes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert common.next_run_dir(Path("runs"), "t1") == tmp_path / "runs" / "t1" / "1"
+
+
+@pytest.mark.parametrize("task_id", ["", ".", "..", "../escape", "/absolute", "a/b", "a\\b"])
+def test_run_dir_refuses_unsafe_task_ids(tmp_path: Path, task_id: str) -> None:
+    with pytest.raises(ValueError, match="single directory"):
+        common.next_run_dir(tmp_path, task_id)
+
+
+def test_run_dir_refuses_task_symlink(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    (runs / "task").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(ValueError, match="symlink"):
+        common.next_run_dir(runs, "task")
+    assert list(outside.iterdir()) == []
+
+
+def test_concurrent_run_dir_allocation_is_unique(tmp_path: Path) -> None:
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        paths = list(pool.map(lambda _: common.next_run_dir(tmp_path, "t1"), range(20)))
+    assert len(set(paths)) == 20
+
+
 def test_git_changed_files_includes_modified_untracked_and_renames(tmp_path: Path) -> None:
     _git(tmp_path, "init", "-q")
     (tmp_path / "a.py").write_text("1")
@@ -81,6 +112,14 @@ def test_git_changed_files_includes_modified_untracked_and_renames(tmp_path: Pat
 
 def test_git_changed_files_outside_repo_is_empty(tmp_path: Path) -> None:
     assert common.git_changed_files(tmp_path) == []
+
+
+def test_git_changed_files_excludes_run_artifacts(tmp_path: Path) -> None:
+    _git(tmp_path, "init", "-q")
+    run = common.next_run_dir(tmp_path / ".agentstack" / "runs", "t1")
+    (run / "stdout.txt").write_text("worker output")
+    (tmp_path / "new.py").write_text("change")
+    assert common.git_changed_files(tmp_path) == ["new.py"]
 
 
 def test_extract_worker_result_from_fenced_block() -> None:

@@ -75,12 +75,63 @@ def test_image_and_weights_are_listed_when_absent(
 def test_nothing_pending_when_image_and_weights_present(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    cache = tmp_path / "hf"
-    (cache / "models--Qwen--Qwen4-35B-A3B-FP8").mkdir(parents=True)
+    cache = _hf_cache(tmp_path, complete=True)
     monkeypatch.setattr(vllm_cuda.shutil, "which", lambda _n: "/usr/bin/docker")
     monkeypatch.setattr(VllmBackend, "_image_present", lambda self: True)
     monkeypatch.setattr(vllm_cuda, "HF_CACHE", cache)
     assert _backend(tmp_path).pending_downloads() == []
+
+
+def _hf_cache(tmp_path: Path, complete: bool) -> Path:
+    """A Hugging Face cache with one snapshot; `complete=False` leaves it without weights."""
+    cache = tmp_path / "hf"
+    model = cache / "models--Qwen--Qwen4-35B-A3B-FP8"
+    (model / "blobs").mkdir(parents=True)
+    snapshot = model / "snapshots" / "abc"
+    snapshot.mkdir(parents=True)
+    (snapshot / "config.json").write_text("{}")
+    if complete:
+        (model / "blobs" / "w1").write_bytes(b"x")
+        (snapshot / "model.safetensors").symlink_to(model / "blobs" / "w1")
+    return cache
+
+
+def _weights_pending(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cache: Path) -> bool:
+    monkeypatch.setattr(vllm_cuda.shutil, "which", lambda _n: "/usr/bin/docker")
+    monkeypatch.setattr(VllmBackend, "_image_present", lambda self: True)
+    monkeypatch.setattr(vllm_cuda, "HF_CACHE", cache)
+    return bool(_backend(tmp_path).pending_downloads())
+
+
+def test_bare_model_folder_does_not_skip_the_weights_consent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = tmp_path / "hf"
+    (cache / "models--Qwen--Qwen4-35B-A3B-FP8").mkdir(parents=True)
+    assert _weights_pending(tmp_path, monkeypatch, cache)
+
+
+def test_config_only_snapshot_does_not_skip_the_weights_consent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert _weights_pending(tmp_path, monkeypatch, _hf_cache(tmp_path, complete=False))
+
+
+def test_incomplete_blob_does_not_skip_the_weights_consent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = _hf_cache(tmp_path, complete=True)
+    blobs = cache / "models--Qwen--Qwen4-35B-A3B-FP8" / "blobs"
+    (blobs / "w2.incomplete").write_bytes(b"x")
+    assert _weights_pending(tmp_path, monkeypatch, cache)
+
+
+def test_dangling_weights_symlink_does_not_skip_the_weights_consent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = _hf_cache(tmp_path, complete=True)
+    (cache / "models--Qwen--Qwen4-35B-A3B-FP8" / "blobs" / "w1").unlink()
+    assert _weights_pending(tmp_path, monkeypatch, cache)
 
 
 def test_stop_stops_the_named_container(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

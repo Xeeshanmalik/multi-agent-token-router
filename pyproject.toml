@@ -32,7 +32,7 @@ build-backend = "hatchling.build"
 packages = ["src/agentstack"]
 
 [tool.hatch.build.targets.wheel.force-include]
-"data" = "agentstack/data"  # models.yaml, profiles.yaml (read by agentstack.models)
+"data" = "agentstack/data"  # Registry, profiles and adapter token prices.
 
 [tool.ruff]
 line-length = 100
@@ -53,4 +53,5 @@ plugins = ["pydantic.mypy"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["tests/fixtures"]
 addopts = "-q"
