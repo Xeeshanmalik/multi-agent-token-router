@@ -1,7 +1,30 @@
-# Per-model token prices (USD per million tokens), used only to estimate cost when a CLI does
-# not report one. EMPTY ON PURPOSE: official rates for the current models could not be verified
-# (search results conflicted), so no number is invented. With no entry, cost_usd stays None.
-# Format, one entry per model id passed to an adapter:
-#   models:
-#     <model-id>: {input_per_mtok: 0.0, cached_input_per_mtok: 0.0, output_per_mtok: 0.0}
-models: {}
+# USD per million tokens, standard API list-price estimates; verified 2026-12-09.
+# Sources and limits: docs/cli-contracts.md, "Integration pricing".
+# CLI-reported cost takes precedence. These estimates exclude cache-write premiums,
+# tools, storage, regional/long-context uplifts, and subscription billing.
+# Exact model ids only: aliases and unspecified models deliberately remain unknown.
+models:
+  claude-opus-5-5:
+    input_per_mtok: 4.0
+    cached_input_per_mtok: 0.2
+    output_per_mtok: 20.0
+  claude-sonnet-5-5:
+    input_per_mtok: 2.0
+    cached_input_per_mtok: 0.1
+    output_per_mtok: 10.0
+  gpt-6.2-astra:
+    input_per_mtok: 8.0
+    cached_input_per_mtok: 0.4
+    output_per_mtok: 40.0
+  gpt-6.2-sol:
+    input_per_mtok: 2.0
+    cached_input_per_mtok: 0.1
+    output_per_mtok: 10.0
+  gpt-5-codex:  # Historical model; retained for replaying usage records.
+    input_per_mtok: 1.25
+    cached_input_per_mtok: 0.125
+    output_per_mtok: 10.0
+  gemini-3.5-flash-lite:
+    input_per_mtok: 0.3
+    cached_input_per_mtok: 0.03
+    output_per_mtok: 2.5

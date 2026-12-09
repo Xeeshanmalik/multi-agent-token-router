@@ -22,6 +22,7 @@ import signal
 import subprocess
 import time
 from dataclasses import dataclass
+from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +30,12 @@ import yaml
 
 from agentstack.contracts import SUMMARY_MAX_WORDS, ErrorKind, TaskSpec, WorkerResult
 
-PRICES_PATH = Path(__file__).resolve().parents[3] / "data" / "prices.yaml"
+_PACKAGED_PRICES = Path(str(files("agentstack").joinpath("data", "prices.yaml")))
+PRICES_PATH = (
+    _PACKAGED_PRICES
+    if _PACKAGED_PRICES.is_file()
+    else Path(__file__).resolve().parents[3] / "data" / "prices.yaml"
+)
 PREAMBLE = (
     "You are one agent in a pipeline. Read the brief. Change only what the task needs, mainly in "
     "the listed files. Don't refactor unrelated code. Run the verify command if allowed. End with "
@@ -121,13 +127,23 @@ def redact(text: str) -> str:
 
 
 def next_run_dir(runs_dir: Path, task_id: str) -> Path:
-    """Create and return `<runs_dir>/<task_id>/<n>` for the next attempt (n starts at 1)."""
-    base = runs_dir / task_id
-    base.mkdir(parents=True, exist_ok=True)
-    attempt = 1 + max((int(p.name) for p in base.iterdir() if p.name.isdigit()), default=0)
-    run_dir = base / str(attempt)
-    run_dir.mkdir()
-    return run_dir
+    """Atomically allocate an absolute `<runs_dir>/<task_id>/<n>`; reject path escapes."""
+    if task_id in ("", ".", "..") or any(c in task_id for c in ("/", "\\", "\0")):
+        raise ValueError("task_id must be a single directory name")
+    root = runs_dir.resolve()
+    base = root / task_id
+    if base.is_symlink():
+        raise ValueError("task run directory must not be a symlink")
+    base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    attempt = 1 + max((int(p.name) for p in base.iterdir() if p.name.isdecimal()), default=0)
+    while True:
+        run_dir = base / str(attempt)
+        try:
+            run_dir.mkdir(mode=0o700)
+        except FileExistsError:
+            attempt += 1
+        else:
+            return run_dir
 
 
 def write_raw(run_dir: Path, output: ProcessOutput) -> None:
@@ -159,7 +175,8 @@ def git_changed_files(cwd: Path) -> list[str]:
             continue
         if len(entry) < 4:
             continue
-        files.append(entry[3:])
+        if entry[3:].split("/", 1)[0] != ".agentstack":
+            files.append(entry[3:])
         skip_next = entry[0] in "RC" or entry[1] in "RC"
     return sorted(files)
 

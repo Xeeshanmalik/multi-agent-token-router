@@ -17,6 +17,12 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - name: Install ripgrep (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ripgrep
+      - name: Ensure ripgrep (macOS)
+        if: runner.os == 'macOS'
+        run: command -v rg || brew install ripgrep
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.12"
@@ -26,3 +32,14 @@ jobs:
       - run: uv run ruff check .
       - run: uv run mypy --strict src
       - run: uv run pytest -q
+      - name: Check installed wheel data
+        run: |
+          uv build --wheel
+          uv run --isolated --no-project --with ./dist/agentstack-*.whl python - <<'PY'
+          from agentstack.adapters._common import PRICES_PATH, estimate_cost
+          from agentstack.models import load_registry
+
+          assert load_registry(user_models=None).profiles
+          assert PRICES_PATH.is_file(), PRICES_PATH
+          assert estimate_cost("gpt-6.2-sol", 1000, 1000) is not None
+          PY

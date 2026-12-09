@@ -9,14 +9,13 @@
 
 import json
 import re
-import tempfile
 from pathlib import Path
 from typing import Any
 
 from agentstack.adapters import _common as common
 from agentstack.contracts import AgentResult, ErrorKind, WorkerResult
 
-DEFAULT_RUNS_DIR = Path(tempfile.gettempdir()) / "agentstack-runs"
+DEFAULT_RUNS_DIR = Path(".agentstack") / "runs"
 _MODEL = re.compile(r"unknown model|invalid model|model not found|unsupported model|no such model")
 
 

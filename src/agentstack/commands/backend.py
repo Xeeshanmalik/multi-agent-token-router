@@ -17,6 +17,7 @@ from agentstack import models
 from agentstack.backends.base import ALTERNATIVE_MAPPERS, BackendBase, BackendError
 from agentstack.backends.factory import backend_from_state, build_backend
 from agentstack.backends.lifecycle import ensure_up
+from agentstack.commands.smoke import run_smoke
 from agentstack.config import EngineName, GpuMode, load_config
 from agentstack.consent import confirm
 from agentstack.daemon import DaemonStatus, launchd, systemd
@@ -24,7 +25,6 @@ from agentstack.hardware import HardwareInfo, detect, detect_agent_clis
 from agentstack.llm.bench import run_bench
 from agentstack.models import GuardResult, Plan, Registry
 
-EXIT_NOT_IMPLEMENTED = 3
 STATE_DIR = Path(".agentstack")
 
 app = typer.Typer(help="Local model backend commands.")
@@ -171,9 +171,7 @@ def _report(hw: HardwareInfo, plan: Plan, guard: GuardResult) -> None:
         ("[green]ok[/green] " if guard.ok else "[red]refused[/red] ") + guard.message,
     )
     _out.print(table)
-    _out.print(
-        "[dim]Agent login state is not checked: that needs a real call (`--smoke`, M2).[/dim]"
-    )
+    _out.print("[dim]Use `doctor --smoke` to check adapters with consent.[/dim]")
 
 
 @app.command()
@@ -184,6 +182,7 @@ def doctor(
     bench: Annotated[
         bool, typer.Option(help="Measure local tok/s and classifier latency.")
     ] = False,
+    yes: YesOpt = False,
 ) -> None:
     """Report hardware, engines and agent CLIs, and recommend a profile."""
     _, hw, plan, guard = _resolve(None, None, None)
@@ -199,8 +198,19 @@ def doctor(
             )
         _bench(target, build_backend(target, STATE_DIR))
     if smoke:
-        _err.print("[yellow]doctor --smoke arrives in M2.[/yellow]")
-        raise typer.Exit(EXIT_NOT_IMPLEMENTED)
+        cfg = load_config(Path.cwd())
+        results = run_smoke(
+            cfg,
+            build_backend(plan, STATE_DIR),
+            hw.total_ram_gb,
+            STATE_DIR / "runs",
+            yes=yes,
+            console=_out,
+        )
+        for result in results:
+            _out.print(f"{result.name}: {result.status} ({result.detail})", markup=False)
+        if any(result.status in ("failed", "declined") for result in results):
+            raise typer.Exit(1)
 
 
 def _bench(plan: Plan, backend: BackendBase) -> None:

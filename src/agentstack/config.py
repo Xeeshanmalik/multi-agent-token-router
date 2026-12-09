@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Literal, Self
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from agentstack.contracts import AgentName
 
@@ -219,6 +219,19 @@ class Config(_Section):
     agents: Agents = Agents()
     gateway: Gateway = Gateway()
     telemetry: Telemetry = Telemetry()
+    trusted_repos: list[Path] = Field(default_factory=list)
+
+    @field_validator("trusted_repos")
+    @classmethod
+    def _trusted_paths(cls, paths: list[Path]) -> list[Path]:
+        expanded = [path.expanduser() for path in paths]
+        if any(not path.is_absolute() for path in expanded):
+            raise ValueError("trusted_repos entries must be absolute paths")
+        return [path.resolve() for path in expanded]
+
+    def is_repo_trusted(self, project_dir: Path) -> bool:
+        """Match an exact canonical repository path from the user's global trust list."""
+        return project_dir.resolve() in self.trusted_repos
 
 
 class ConfigError(ValueError):
@@ -263,7 +276,12 @@ def load_config(
     """
     layered: dict[str, Any] = read_yaml_mapping(global_path)
     if project_dir is not None:
-        layered = deep_merge(layered, read_yaml_mapping(project_dir / PROJECT_CONFIG_NAME))
+        project = read_yaml_mapping(project_dir / PROJECT_CONFIG_NAME)
+        if "trusted_repos" in project:
+            raise ConfigError("trusted_repos is allowed only in the global configuration")
+        layered = deep_merge(layered, project)
     if overrides:
+        if "trusted_repos" in overrides:
+            raise ConfigError("trusted_repos is allowed only in the global configuration")
         layered = deep_merge(layered, overrides)
     return Config.model_validate(layered)
