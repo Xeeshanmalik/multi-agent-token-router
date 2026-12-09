@@ -1,0 +1,61 @@
+{
+  "conversation_id": "00000000-0000-0000-0000-000000000001",
+  "status": "SUCCESS",
+  "response": "```json\n{\n  \"status\": \"done\",\n  \"summary\": \"ok\",\n  \"files_changed\": [],\n  \"followups\": []\n}\n```\n{\"files_changed\":[],\"followups\":[],\"status\":\"done\",\"summary\":\"ok\"}\n",
+  "duration_seconds": 7.31539,
+  "num_turns": 2,
+  "structured_output": {
+    "files_changed": [],
+    "followups": [],
+    "status": "done",
+    "summary": "ok"
+  },
+  "json_schema": {
+    "additionalProperties": false,
+    "description": "The structured result every worker must end with (\u00a75.4, \u00a75.9).\n\nAll fields are required and extra keys are forbidden, so the exported JSON Schema is\naccepted by strict structured-output modes (`codex --output-schema`, `claude --json-schema`).",
+    "properties": {
+      "status": {
+        "enum": [
+          "done",
+          "partial",
+          "failed"
+        ],
+        "title": "Status",
+        "type": "string"
+      },
+      "summary": {
+        "title": "Summary",
+        "type": "string"
+      },
+      "files_changed": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Files Changed",
+        "type": "array"
+      },
+      "followups": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Followups",
+        "type": "array"
+      }
+    },
+    "required": [
+      "status",
+      "summary",
+      "files_changed",
+      "followups"
+    ],
+    "title": "WorkerResult",
+    "type": "object"
+  },
+  "usage": {
+    "input_tokens": 13288,
+    "output_tokens": 271,
+    "thinking_tokens": 201,
+    "cache_read_tokens": 8880,
+    "total_tokens": 13559
+  }
+}

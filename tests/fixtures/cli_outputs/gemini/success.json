@@ -1,0 +1,14 @@
+{
+  "response": "Done.\n```json\n{\"status\": \"done\", \"summary\": \"Added docstring to add().\", \"files_changed\": [\"a.py\"], \"followups\": []}\n```",
+  "stats": {
+    "models": {
+      "gemini-x": {
+        "tokens": {
+          "prompt": 900,
+          "candidates": 200,
+          "total": 1100
+        }
+      }
+    }
+  }
+}
