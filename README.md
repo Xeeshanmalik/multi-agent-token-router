@@ -4,7 +4,7 @@ A local-first CLI that turns any git repository into a multi-agent development w
 Director routes each request to the cheapest agent that can pass the project's own verification
 (local Qwen → Codex → Claude Code, with the Google agent for long-context and audit work).
 
-**Status: M1/M2 integration in progress.** Local backends and adapters are implemented;
+**Status: Phase B code review cleared; live acceptance pending.** Local backends and adapters are implemented;
 `doctor --smoke` checks installed adapters after consent. Acceptance gaps and remaining agent
 fixes are tracked in [`docs/phase-b-integration.md`](docs/phase-b-integration.md).
 Director and later milestone commands remain stubs. The full spec is in

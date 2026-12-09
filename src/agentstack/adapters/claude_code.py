@@ -35,15 +35,18 @@ class ClaudeCodeAdapter:
         self.binary = binary
 
     def available(self) -> bool:
-        """True if the binary exists and `claude auth status` exits 0."""
+        """Return False if the binary or its bounded auth-status probe is unavailable."""
         if shutil.which(self.binary) is None:
             return False
-        proc = subprocess.run(  # noqa: S603 - fixed argv, no shell
-            [self.binary, "auth", "status"],
-            capture_output=True,
-            check=False,
-            timeout=30,
-        )
+        try:
+            proc = subprocess.run(  # noqa: S603 - fixed argv, no shell
+                [self.binary, "auth", "status"],
+                capture_output=True,
+                check=False,
+                timeout=30,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return False
         return proc.returncode == 0
 
     def build_argv(self, task: TaskSpec, readonly: bool, resume: str | None) -> list[str]:
@@ -81,12 +84,12 @@ class ClaudeCodeAdapter:
         files = common.git_changed_files(cwd)
         data = _load_json(out.stdout)
         error: ErrorKind = common.classify_error(
-            out.returncode, f"{out.stderr}\n{_message(data)}", out.timed_out
+            out.returncode, f"{out.stderr}\n{_message(data) or out.stdout}", out.timed_out
         )
         if error == "none" and data is not None and data.get("is_error"):
             error = common.classify_error(1, _message(data))
         tokens_in, tokens_out, cached = _tokens(data or {})
-        cost = (data or {}).get("total_cost_usd")
+        cost = common.reported_cost((data or {}).get("total_cost_usd"))
         if cost is None:
             cost = common.estimate_cost(self.model, tokens_in, tokens_out, cached)
         worker = None
@@ -96,13 +99,20 @@ class ClaudeCodeAdapter:
                 worker = common.extract_worker_result(_result_text(data))
             if worker is None:
                 error = "schema"
-        summary = worker.summary if worker else common.truncate_words(_message(data))
+        diagnostic = "\n".join(part for part in (_message(data), out.stderr.strip()) if part)
+        if out.timed_out:
+            diagnostic = f"Claude timed out after {task.timeout_s:g}s.\n{diagnostic}"
+        summary = (
+            worker.summary
+            if worker
+            else (diagnostic or out.stdout.strip() or f"Claude exited with code {out.returncode}.")
+        )
         return AgentResult(
             ok=error == "none" and worker is not None and worker.status != "failed",
-            summary=summary,
+            summary=common.truncate_words(common.redact(summary)),
             files_changed=files,
             followups=worker.followups if worker else [],
-            session_id=(data or {}).get("session_id"),
+            session_id=_session_id(data or {}),
             tokens_in=tokens_in,
             tokens_out=tokens_out,
             cost_usd=cost,
@@ -135,23 +145,31 @@ def _message(data: dict[str, Any] | None) -> str:
 def _tokens(data: dict[str, Any]) -> tuple[int | None, int | None, int]:
     """Return (tokens_in, tokens_out, cached_in). Real runs report counts per model in
     `modelUsage` while top-level `usage` can be all zeros, so use it when `usage` has none."""
-    usage = data.get("usage") or {}
+    usage = common.as_mapping(data.get("usage"))
     keys = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
-    tin = sum(int(usage.get(k) or 0) for k in keys)
-    tout = int(usage.get("output_tokens") or 0)
-    cached = int(usage.get("cache_read_input_tokens") or 0)
+    tin = common.token_sum(usage, *keys)
+    tout = common.token_sum(usage, "output_tokens")
+    cached = common.token_count(usage.get("cache_read_input_tokens")) or 0
     if tin or tout:
         return tin, tout, cached
     models = data.get("modelUsage")
     if not isinstance(models, dict) or not models:
-        return (0, 0, 0) if usage else (None, None, 0)
+        return tin, tout, cached
     rows = [m for m in models.values() if isinstance(m, dict)]
 
-    def total(*names: str) -> int:
-        return sum(int(r.get(n) or 0) for r in rows for n in names)
+    def total(*names: str) -> int | None:
+        counts = [common.token_sum(row, *names) for row in rows]
+        if not counts or any(count is None for count in counts):
+            return None
+        return sum(count for count in counts if count is not None)
 
     return (
         total("inputTokens", "cacheReadInputTokens", "cacheCreationInputTokens"),
         total("outputTokens"),
-        total("cacheReadInputTokens"),
+        total("cacheReadInputTokens") or 0,
     )
+
+
+def _session_id(data: dict[str, Any]) -> str | None:
+    session = data.get("session_id")
+    return session if isinstance(session, str) else None

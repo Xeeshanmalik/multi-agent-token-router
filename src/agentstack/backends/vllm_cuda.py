@@ -41,8 +41,10 @@ class VllmBackend(BackendBase):
 
     def command(self) -> list[str]:
         """Return the foreground `docker run` argv with the §2 vLLM flags."""
+        offline = "0" if self.model_download_allowed else "1"
         return [
             self._docker(), "run", "--rm", "--name", CONTAINER, "--gpus", "all", "--ipc=host",
+            "--pull=never", "--env", f"HF_HUB_OFFLINE={offline}",
             "-p", f"{HOST}:{PORT}:8000",
             "-v", f"{HF_CACHE.parent}:/root/.cache/huggingface",
             IMAGE, "--model", self.ref, *VLLM_FLAGS,
@@ -60,15 +62,36 @@ class VllmBackend(BackendBase):
         return done.returncode == 0
 
     def _weights_present(self) -> bool:
-        """True only for a finished download: resolvable `.safetensors` and no `.incomplete` blob.
-
-        A bare `models--org--name` folder (config only, interrupted run) does not count, so vLLM
-        cannot fetch the missing weights without the consent prompt.
-        """
+        """Require every weight of the selected `refs/main` snapshot, never an arbitrary shard."""
         root = HF_CACHE / f"models--{self.ref.replace('/', '--')}"
         if any((root / "blobs").glob("*.incomplete")):
             return False
-        return any(p.exists() for p in (root / "snapshots").glob("*/*.safetensors"))
+        try:
+            revision = (root / "refs" / "main").read_text().strip()
+            if not revision or revision in (".", "..") or any(c in revision for c in "/\\"):
+                return False
+            snapshot = root / "snapshots" / revision
+            if not (snapshot / "config.json").is_file():
+                return False
+            index = snapshot / "model.safetensors.index.json"
+            if index.exists():
+                manifest = json.loads(index.read_text())
+                weights = manifest.get("weight_map") if isinstance(manifest, dict) else None
+                if not isinstance(weights, dict) or not weights:
+                    return False
+                names = list(weights.values())
+            else:
+                names = ["model.safetensors"]
+            return all(
+                isinstance(name, str)
+                and Path(name).name == name
+                and name.endswith(".safetensors")
+                and (snapshot / name).is_file()
+                and (snapshot / name).stat().st_size > 0
+                for name in names
+            )
+        except (OSError, ValueError):
+            return False
 
     def pending_downloads(self) -> list[Download]:
         """Return the image pull and the weights download that are still missing."""

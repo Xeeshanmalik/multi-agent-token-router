@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from agentstack.backends.base import Download
 from agentstack.commands import backend as cmd
 from agentstack.commands.smoke import SmokeResult
 from agentstack.hardware import HardwareInfo
@@ -101,3 +102,25 @@ def test_bench_uses_the_guard_suggestion_when_the_plan_is_refused(
     assert result.exit_code == 0
     assert benched == ["qwen35-9b"]
     assert "Benchmarking mac-16 instead" in result.output.replace("\n", " ")
+
+
+def test_daemon_refuses_persistent_permission_to_auto_download_weights(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agentstack.backends.vllm_cuda import VllmBackend
+
+    backend = VllmBackend("test/model", tmp_path)
+    monkeypatch.setattr(
+        backend, "pending_downloads", lambda: [Download(description="weights", size_gb=3)]
+    )
+    monkeypatch.setattr(cmd, "detect", lambda: _hw(free=40))
+    monkeypatch.setattr(cmd, "build_backend", lambda *_a: backend)
+
+    def unexpected(*_a: object, **_kw: object) -> Path:
+        pytest.fail("a daemon must not be installed with persistent model-download permission")
+
+    monkeypatch.setattr(cmd.launchd, "install", unexpected)
+    monkeypatch.setattr(cmd.systemd, "install", unexpected)
+    result = runner.invoke(cmd.app, ["daemon", "install", "--yes"])
+    assert result.exit_code == 1
+    assert "agentstack up" in result.output

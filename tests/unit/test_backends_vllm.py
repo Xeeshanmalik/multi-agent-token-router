@@ -5,6 +5,7 @@ import pytest
 
 from agentstack.backends import vllm_cuda
 from agentstack.backends.base import BackendError
+from agentstack.backends.lifecycle import prepare_downloads
 from agentstack.backends.vllm_cuda import VllmBackend
 
 REF = "Qwen/Qwen4-35B-A3B-FP8"
@@ -87,6 +88,8 @@ def _hf_cache(tmp_path: Path, complete: bool) -> Path:
     cache = tmp_path / "hf"
     model = cache / "models--Qwen--Qwen4-35B-A3B-FP8"
     (model / "blobs").mkdir(parents=True)
+    (model / "refs").mkdir()
+    (model / "refs" / "main").write_text("abc")
     snapshot = model / "snapshots" / "abc"
     snapshot.mkdir(parents=True)
     (snapshot / "config.json").write_text("{}")
@@ -140,3 +143,74 @@ def test_stop_stops_the_named_container(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setattr(vllm_cuda.shutil, "which", lambda _n: "/usr/bin/docker")
     _backend(tmp_path).stop()
     assert calls == [["/usr/bin/docker", "stop", "agentstack-vllm"]]
+
+
+def test_one_of_two_shards_still_requires_download_consent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = _hf_cache(tmp_path, complete=False)
+    snapshot = cache / "models--Qwen--Qwen4-35B-A3B-FP8" / "snapshots" / "abc"
+    (snapshot / "model.safetensors.index.json").write_text(
+        json.dumps(
+            {
+                "weight_map": {
+                    "layer1": "model-00001.safetensors",
+                    "layer2": "model-00002.safetensors",
+                }
+            }
+        )
+    )
+    (snapshot / "model-00001.safetensors").write_bytes(b"one")
+    assert _weights_pending(tmp_path, monkeypatch, cache)
+
+
+def test_all_shards_of_the_selected_snapshot_are_reusable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = _hf_cache(tmp_path, complete=False)
+    snapshot = cache / "models--Qwen--Qwen4-35B-A3B-FP8" / "snapshots" / "abc"
+    (snapshot / "model.safetensors.index.json").write_text(
+        json.dumps(
+            {
+                "weight_map": {
+                    "layer1": "model-00001.safetensors",
+                    "layer2": "model-00002.safetensors",
+                }
+            }
+        )
+    )
+    for name in ("model-00001.safetensors", "model-00002.safetensors"):
+        (snapshot / name).write_bytes(b"complete")
+    assert not _weights_pending(tmp_path, monkeypatch, cache)
+
+
+def test_complete_old_snapshot_does_not_validate_selected_incomplete_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = _hf_cache(tmp_path, complete=True)
+    model = cache / "models--Qwen--Qwen4-35B-A3B-FP8"
+    (model / "refs" / "main").write_text("new")
+    (model / "snapshots" / "new").mkdir()
+    (model / "snapshots" / "new" / "config.json").write_text("{}")
+    assert _weights_pending(tmp_path, monkeypatch, cache)
+
+
+def test_vllm_does_not_implicitly_fetch_images_or_model_updates(tmp_path: Path) -> None:
+    argv = _backend(tmp_path).command()
+    assert "--pull=never" in argv
+    assert "HF_HUB_OFFLINE=1" in argv
+
+
+def test_only_consented_automatic_model_download_enables_network(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(vllm_cuda.shutil, "which", lambda _n: "/bin/docker")
+    monkeypatch.setattr(VllmBackend, "_image_present", lambda self: True)
+    monkeypatch.setattr(vllm_cuda, "HF_CACHE", tmp_path / "missing")
+    backend = _backend(tmp_path)
+    downloads = backend.pending_downloads()
+    with pytest.raises(BackendError, match="declined"):
+        prepare_downloads(backend, downloads, lambda *_a, **_kw: False, False)
+    assert "HF_HUB_OFFLINE=1" in backend.command()
+    prepare_downloads(backend, downloads, lambda *_a, **_kw: True, False)
+    assert "HF_HUB_OFFLINE=0" in backend.command()

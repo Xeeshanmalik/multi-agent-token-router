@@ -16,7 +16,7 @@ from rich.table import Table
 from agentstack import models
 from agentstack.backends.base import ALTERNATIVE_MAPPERS, BackendBase, BackendError
 from agentstack.backends.factory import backend_from_state, build_backend
-from agentstack.backends.lifecycle import ensure_up
+from agentstack.backends.lifecycle import ensure_up, prepare_downloads
 from agentstack.commands.smoke import run_smoke
 from agentstack.config import EngineName, GpuMode, load_config
 from agentstack.consent import confirm
@@ -117,9 +117,12 @@ def daemon_install(gpu: GpuOpt = None, engine: EngineOpt = None, yes: YesOpt = F
     backend = build_backend(plan, STATE_DIR)
     try:
         if not backend.pull_after_start:  # the daemon would start these downloads itself
-            for item in backend.pending_downloads():
-                if not confirm(item.description, f"~{item.size_gb:.1f} GB download", yes=yes):
-                    raise BackendError(f"declined: {item.description}")
+            downloads = backend.pending_downloads()
+            if any(item.argv is None for item in downloads):
+                raise BackendError(
+                    "Cache model weights with `agentstack up` before daemon install."
+                )
+            prepare_downloads(backend, downloads, confirm, yes)
         argv, env = backend.command(), {"PATH": os.environ.get("PATH", ""), **backend.env()}
         installer = launchd if sys.platform == "darwin" else systemd
         path = installer.install(argv, env)

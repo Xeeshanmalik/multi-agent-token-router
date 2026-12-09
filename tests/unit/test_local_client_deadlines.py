@@ -133,3 +133,36 @@ def test_chat_json_with_a_deadline_still_returns_valid_output() -> None:
     with FakeOpenAIServer(json_reply='{"answer": "42"}') as server:
         out = _client(server).chat_json(MSG, Answer, effort="off", deadline=time.monotonic() + 30)
     assert out == Answer(answer="42")
+
+
+def test_cancelling_a_silent_socket_releases_its_fifo_permit() -> None:
+    token = CancelToken()
+    errors: list[type[BaseException]] = []
+    with FakeOpenAIServer() as server:
+        server.first_byte_delay_s = 5
+        client = _client(server, timeout_s=2, retries=0)
+
+        def call() -> None:
+            try:
+                client.chat(MSG, effort="off", cancel=token)
+            except BaseException as exc:
+                errors.append(type(exc))
+
+        caller = threading.Thread(target=call, daemon=True)
+        caller.start()
+        try:
+            for _ in range(100):
+                if server.requests:
+                    break
+                time.sleep(0.01)
+            assert server.requests
+            token.cancel()
+            caller.join(0.5)
+            assert not caller.is_alive()
+            assert errors == [CancelledError]
+            client._gate.acquire(0.5)
+            client._gate.release()
+        finally:
+            token.cancel()
+            caller.join(3)
+            client.close()

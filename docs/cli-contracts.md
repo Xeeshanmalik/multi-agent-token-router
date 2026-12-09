@@ -125,6 +125,32 @@ this file, not against BUILD_PROMPT §2.
 - Pytest now exposes `tests/fixtures` on its import path; agents may import
   `fake_openai_server` directly. CI installs ripgrep so the search test runs on both platforms.
 
+## Final-review corrections (2026-12-09)
+
+- Docker is still unavailable on this Mac. `--env` and `--pull=never` were checked against
+  the [official Docker run reference](https://docs.docker.com/reference/cli/docker/container/run/),
+  not a live container. The latter prevents an implicit image pull after the consent check.
+- vLLM cache reuse requires the snapshot named by `refs/main`, a config, and either the
+  monolithic weights or every shard named by its index. Partial and unselected snapshots
+  still require consent. Without explicit automatic-model-download consent, the container
+  receives `HF_HUB_OFFLINE=1`; see the
+  [Hugging Face environment reference](https://huggingface.co/docs/huggingface_hub/package_reference/environment_variables#hfhuboffline).
+  It fails locally if another artifact is missing instead of silently downloading it.
+- Daemons require automatic model weights to be cached via `agentstack up` before installation;
+  they are not installed with persistent permission to fetch future model revisions.
+- LocalClient checks raw HTTP chunks before decompression or SSE line buffering, including
+  partial lines and error bodies. An interruptible reader also enforces the caller's deadline
+  while raw I/O blocks. HTTPX 0.29.0's documented
+  [trace extension](https://www.python-httpx.org/advanced/extensions/#trace) exposes each new
+  connection's stream/socket; cancellation shuts down that owned socket, and the FIFO permit
+  is released by the reader after cleanup. `Connection: close` prevents cross-call socket reuse.
+  User streaming callbacks remain on the caller's thread. Custom transports which ignore
+  cancellation keep their permit until their read exits, without blocking the caller.
+  Bounded tools clean up their process group on interruption,
+  and preserve truncation/continuation notices within the output cap.
+- Malformed CLI usage, session and cost metadata remain unknown. Plain stdout auth/rate-limit
+  failures are classified before result assembly; malformed metadata cannot mask the failure.
+
 ## Integration pricing
 
 `data/prices.yaml` contains exact model IDs with USD rates per million tokens, checked
