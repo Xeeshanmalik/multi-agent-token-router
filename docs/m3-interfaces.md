@@ -241,6 +241,9 @@ cloud caps. Managed Git disables configured executable helpers as described in
 `RoutingContext.privacy_uncertain` defaults to False and only narrows eligibility; it marks
 known workspace changes whose content cannot be completely inspected (for example deletion).
 It is a privacy guard input, not classifier context or permission to widen routing.
+`RoutingContext.base_commit` optionally identifies the original task tree so the privacy
+guard can inspect bounded baseline blobs for changed paths. It defaults to None, is not
+classifier input, and does not authorize a Git operation outside the supplied workspace.
 
 The coordinator owns CLI wiring for run/status/merge/discard/dry-run and their integration
 tests. Agent components alone do not complete M3. Full acceptance needs fake end-to-end

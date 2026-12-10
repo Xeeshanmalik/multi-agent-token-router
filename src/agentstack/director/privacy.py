@@ -16,6 +16,7 @@ from pathlib import Path
 from agentstack.config import Privacy
 from agentstack.contracts import RoutingContext
 from agentstack.director.routing_globs import matching_glob
+from agentstack.director.routing_history import check_baseline
 from agentstack.director.routing_refs import extract_references, is_env_or_home
 from agentstack.director.routing_secrets import find_secret_kinds
 
@@ -76,6 +77,8 @@ def check_privacy(task_text: str, context: RoutingContext, policy: Privacy) -> P
     references += [(r, "task text") for r in extract_references(task_text)]
     for ref, source in references:
         findings += _check_reference(ref, f"reference in {source}", repo)
+    if policy.secret_scan and not findings:
+        findings += check_baseline(context)
     unique = tuple(dict.fromkeys(findings))
     return PrivacyVerdict(bool(unique), unique)
 

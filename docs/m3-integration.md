@@ -103,6 +103,16 @@ and the deterministic two-files-to-one-file fingerprint collision. Unit fake wor
 carry their real base SHA; intentionally forged handles remain unverified. Final verification
 and exact-commit re-review are pending for these additional corrections.
 
+Re-review of `bb51cc5` independently passed 32 focused tests and confirmed those three
+corrections, but remained blocked on one additional before/after-content case: replacing an
+old secret with safe content still exposes the removed secret in Git's diff. The guard now
+inspects original blobs for changed context paths as well as current files. Original content
+is bounded to 512 paths, 1 MiB per blob and 4 MiB total; links/submodules, failed inspection
+and exhausted limits fail cloud admission closed. This honors the explicit secret-scan
+configuration and never sends baseline file contents to a classifier or provider. Regressions
+cover overwritten secrets, oversized/missing originals, public originals, CRLF and the
+explicit disabled-secret-scan control. The final exact-source checks/review are pending.
+
 ## Pending acceptance and consent
 
 The five-task live M3 sample-repository demo is **not run and not passed**. It needs a separate

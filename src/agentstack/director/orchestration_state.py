@@ -132,6 +132,7 @@ class RunState:
                 "repo_root": self.handle.path if self.handle else self.context.repo_root,
                 "paths": list(dict.fromkeys(paths)),
                 "privacy_uncertain": uncertain,
+                "base_commit": self.handle.base_commit if self.handle else self.context.base_commit,
             }
         )
 

@@ -197,6 +197,7 @@ class RoutingContext(_Record):
 
     repo_root: Path
     privacy_uncertain: bool = False
+    base_commit: str | None = None
     paths: list[str] = Field(default_factory=list)
     status_summary: str = ""
     repo_map_excerpt: str = ""

@@ -119,3 +119,25 @@ def test_deleted_changed_file_cannot_hide_prior_secret_from_cloud(tmp_path: Path
     record = env.run("fix result.txt", forced_agent="local")
     assert record.status is TaskStatus.FAILED
     assert cloud.calls == []
+
+
+def test_overwritten_secret_in_removed_diff_side_blocks_cloud(tmp_path: Path) -> None:
+    local = FakeAdapter(
+        script=[
+            FakeOutcome(
+                kind="fail",
+                files={"old.txt": "safe replacement\n"},
+            )
+        ],
+        runs_dir=tmp_path / "runs",
+    )
+    cloud = FakeAdapter(name="codex", tier=2, runs_dir=tmp_path / "runs")
+    env = make_env(tmp_path, {("local", 1): local, ("codex", 2): cloud})
+    (env.repo / "old.txt").write_text("api_key = 'synthetic-review-secret'\n")
+    git(env.repo, "add", "old.txt")
+    git(env.repo, "commit", "-q", "-m", "baseline")
+    record = env.run("fix result.txt", forced_agent="local")
+    assert record.status is TaskStatus.FAILED
+    assert cloud.calls == []
+    assert record.workspace is not None
+    assert (record.workspace.path / "old.txt").read_text() == "safe replacement\n"
