@@ -81,7 +81,7 @@ class Director:
             self._with_deadline(context, clock),
             options,
             self._cap(task, options),
-            self._eligibility(),
+            self._eligibility(clock),
         )
         return decision
 
@@ -125,6 +125,35 @@ class Director:
             state.finish(TaskStatus.FAILED, f"internal_error: {type(exc).__name__}")
             raise
 
+    def record_fanout(
+        self,
+        task: TaskSpec,
+        context: RoutingContext,
+        options: RunOptions,
+        decision: RoutingDecision,
+    ) -> TaskRecord:
+        """Persist an already-planned M7 stop without reclassifying, authorizing or dispatching."""
+        if not decision.fanout or decision.task_id != task.id:
+            raise ValueError("a matching fan-out decision is required")
+        moment = self._now()
+        record = TaskRecord(
+            id=task.id,
+            repo_root=context.repo_root,
+            status=TaskStatus.FAILED,
+            created_at=moment,
+            updated_at=moment,
+            text_hash=hashlib.sha256(task.text.encode("utf-8")).hexdigest(),
+            max_usd=self._cap(task, options),
+            decision=decision,
+            summary="complexity-5 fan-out is built in M7",
+            stop_reason="fanout_requires_m7",
+        )
+        self._tasks.put(record)
+        self._telemetry.begin(task, record)
+        self._telemetry.record_decision(decision)
+        self._telemetry.finish(record)
+        return record
+
     def _dry_run(
         self,
         task: TaskSpec,
@@ -134,7 +163,9 @@ class Director:
         record: TaskRecord,
     ) -> TaskRecord:
         try:
-            decision, _, _ = self._route(task, context, options, cap, self._eligibility())
+            decision, _, _ = self._route(
+                task, context, options, cap, self._eligibility(self._clock(task, context))
+            )
         except NoEligibleRouteError as exc:
             return record.model_copy(update={"stop_reason": exc.stop_reason})
         return record.model_copy(update={"decision": decision, "stop_reason": "dry_run"})
@@ -142,7 +173,7 @@ class Director:
     def _execute(self, state: RunState) -> TaskRecord:
         if state.clock.expired():
             return state.finish(TaskStatus.FAILED, "deadline_exceeded: task deadline reached")
-        eligibility = self._eligibility()
+        eligibility = self._eligibility(state.clock)
         state.set_status(TaskStatus.ROUTING)
         try:
             decision, hint, verdict = self._route(
@@ -182,6 +213,10 @@ class Director:
         eligibility: Eligibility,
     ) -> tuple[RoutingDecision, RouteHint, Verdict]:
         verdict = eligibility.check(task, context, options, cap)
+        if context.deadline is not None and self._monotonic() >= context.deadline:
+            raise NoEligibleRouteError(
+                "deadline_exceeded: task deadline reached during eligibility"
+            )
         if verdict.hint is None or not verdict.allowed:
             raise NoEligibleRouteError(verdict.stop_reason())
         hint = verdict.hint
@@ -214,8 +249,10 @@ class Director:
         risk = decision.classifier.risk if decision.classifier else None
         return self._config.routing.high_risk_review and risk == "high"
 
-    def _eligibility(self) -> Eligibility:
-        return Eligibility(router=self._router, budget=self._budget, adapters=self._adapters)
+    def _eligibility(self, clock: Clock) -> Eligibility:
+        return Eligibility(
+            router=self._router, budget=self._budget, adapters=self._adapters, clock=clock
+        )
 
     def _clock(self, task: TaskSpec, context: RoutingContext) -> Clock:
         deadline = self._monotonic() + task.timeout_s

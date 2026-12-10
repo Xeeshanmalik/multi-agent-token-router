@@ -196,6 +196,8 @@ class RoutingContext(_Record):
     """Repository references/context; privacy examines it before classifier input is clipped."""
 
     repo_root: Path
+    privacy_uncertain: bool = False
+    base_commit: str | None = None
     paths: list[str] = Field(default_factory=list)
     status_summary: str = ""
     repo_map_excerpt: str = ""
@@ -308,6 +310,7 @@ class TaskRecord(_Record):
     requires_review: bool = False
     review_passed: bool | None = None
     stop_reason: str | None = None
+    verified_fingerprint: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
 class BudgetDeniedError(RuntimeError):

@@ -1,5 +1,11 @@
 # CLI contracts (verified)
 
+M3 integration rechecked `agentstack run --help`, `git --version` (2.56.1),
+`git worktree -h` and `git status -h` on 2026-12-10 without paid calls. The existing
+`run TASK [@agent] [--dry-run] [--readonly] [--max-usd N]` surface is retained, together
+with `status [ID]`, `merge ID` and `discard ID`. Runtime/consent behavior is documented in
+[`m3-integration.md`](m3-integration.md); no new external provider flags are introduced.
+
 Captured on **2026-12-07** from `--help` / `--version` on the integration Mac. No paid calls,
 logins or downloads were made. Re-run these checks whenever a CLI updates; adapters code against
 this file, not against BUILD_PROMPT §2.

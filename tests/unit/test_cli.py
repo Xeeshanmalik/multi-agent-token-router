@@ -30,16 +30,21 @@ def test_version() -> None:
 
 @pytest.mark.parametrize(
     "argv",
-    [["run", "fix it"], ["stats"]],
+    [["shell"], ["stats"], ["plan", "an epic"]],
 )
 def test_unbuilt_command_exits_not_implemented(argv: list[str]) -> None:
     result = runner.invoke(app, argv)
     assert result.exit_code == EXIT_NOT_IMPLEMENTED
 
 
-def test_run_accepts_agent_tag() -> None:
+def test_run_accepts_agent_tag(monkeypatch: pytest.MonkeyPatch) -> None:
+    from agentstack.commands import director
+
+    calls: list[tuple[str, str | None]] = []
+    monkeypatch.setattr(director, "run_task", lambda text, agent, **kw: calls.append((text, agent)))
     result = runner.invoke(app, ["run", "fix it", "@codex", "--dry-run"])
-    assert result.exit_code == EXIT_NOT_IMPLEMENTED
+    assert result.exit_code == 0
+    assert calls == [("fix it", "codex")]
 
 
 def test_run_rejects_unknown_agent_tag() -> None:

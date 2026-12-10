@@ -1,7 +1,8 @@
 # M3 interface and ownership freeze
 
-Status: **preparation only**. No Director service implementation or agent execution is
-authorized by publishing this seed. Phase B merged in PR #13 as `ee60146`; reviewed source
+Original seed status: **preparation only**; publishing it did not start agent execution.
+M3 components have since merged; see `m3-integration.md` for runtime integration status.
+Phase B merged in PR #13 as `ee60146`; reviewed source
 was `d6d0043`. See `phase-b-acceptance.md` for live checks that remain pending.
 
 All consumers import shared records/protocols from `agentstack.contracts`. Its coordinator-owned
@@ -53,6 +54,8 @@ finite and non-negative; timestamps are timezone aware.
 - `RunOptions`: `forced_agent`, `readonly`, `dry_run`, optional `max_usd` (zero allowed),
   `approved_verify`, `approved_cloud_caps`. Only coordinator composition may grant the
   approved command/caps following the relevant user authorization; task prose cannot.
+  Coordinator planning may quote caps with dry_run=True; these are advisory, never permission
+  to execute. Execution options are produced only after the relevant approvals.
 - `CategorySample`: task ID/type, starting tier, final starting-tier pass/fail and creation
   time. Failed verification or a blocking review counts as a starting-tier failure.
 - `WorkspaceHandle`: task ID, canonical source root, managed path, branch (None for detached
@@ -228,6 +231,19 @@ status and timestamps. Attempt n spans workers, reviewers and tier 0 within one 
   preserves the source checkout on any conflict. Never remove/reset foreign or original paths.
 
 ## Completion and validation
+
+Coordinator integration adds optional `TaskRecord.verified_fingerprint` for write acceptance:
+verification seals the actual content, approval and managed merge compare it again. Missing
+legacy fingerprints fail merge closed. `Director.record_fanout(task, context, options,
+decision)` is an explicit record-only M7 stop; it never reclassifies or promotes advisory
+cloud caps. Managed Git disables configured executable helpers as described in
+`m3-integration.md`; these are per-command overrides, not persistent configuration changes.
+`RoutingContext.privacy_uncertain` defaults to False and only narrows eligibility; it marks
+known workspace changes whose content cannot be completely inspected (for example deletion).
+It is a privacy guard input, not classifier context or permission to widen routing.
+`RoutingContext.base_commit` optionally identifies the original task tree so the privacy
+guard can inspect bounded baseline blobs for changed paths. It defaults to None, is not
+classifier input, and does not authorize a Git operation outside the supplied workspace.
 
 The coordinator owns CLI wiring for run/status/merge/discard/dry-run and their integration
 tests. Agent components alone do not complete M3. Full acceptance needs fake end-to-end

@@ -16,8 +16,11 @@ from agentstack.contracts import (
     TelemetryStore,
     WorkspaceHandle,
 )
+from agentstack.director.orchestration_fingerprint import FingerprintError, tree_fingerprint
+from agentstack.director.orchestration_fingerprint import _paths as status_paths
 from agentstack.director.orchestration_types import ChoiceKey, Clock
 from agentstack.director.task_notes import TaskNotes, clip_words
+from agentstack.workspace.git import git
 
 
 class RunState:
@@ -89,8 +92,48 @@ class RunState:
 
     def routing_context(self) -> RoutingContext:
         """The context for the privacy guard: supplied paths plus every path attempts changed."""
+        paths = [*self.context.paths, *self.changed_paths()]
+        uncertain = self.context.privacy_uncertain
+        if self.handle is not None:
+            timeout = min(5.0, self.clock.remaining())
+            status = git(
+                self.cwd,
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--untracked-files=all",
+                timeout_s=timeout,
+            ).stdout
+            live_paths = status_paths(status.encode("utf-8", errors="surrogateescape"))
+            # A worker may commit its changes. HEAD-relative status then looks clean, but
+            # the next provider must still inspect everything changed since this task began.
+            changed = git(
+                self.cwd,
+                "diff",
+                "--name-only",
+                "-z",
+                "--no-renames",
+                self.handle.base_commit,
+                "--",
+                ".",
+                ":(exclude).agentstack",
+                timeout_s=min(5.0, self.clock.remaining()),
+            ).stdout
+            live_paths += [name for name in changed.split("\0") if name]
+            paths += live_paths
+            # Deleted paths can still expose their former content in a provider's diff.
+            # We cannot scan a missing file, so that uncertainty must keep the task local.
+            uncertain |= any(
+                not (self.cwd / name).exists() and not (self.cwd / name).is_symlink()
+                for name in live_paths
+            )
         return self.context.model_copy(
-            update={"paths": [*self.context.paths, *self.changed_paths()]}
+            update={
+                "repo_root": self.handle.path if self.handle else self.context.repo_root,
+                "paths": list(dict.fromkeys(paths)),
+                "privacy_uncertain": uncertain,
+                "base_commit": self.handle.base_commit if self.handle else self.context.base_commit,
+            }
         )
 
     def changed_paths(self) -> list[str]:
@@ -99,6 +142,15 @@ class RunState:
 
     def finish(self, status: TaskStatus, stop_reason: str | None, summary: str = "") -> TaskRecord:
         """Record the terminal state (attempts and budgets are already recorded) and return it."""
+        if status is TaskStatus.PASSED and self.handle is not None and not self.readonly:
+            try:
+                current = tree_fingerprint(self.cwd, timeout_s=self.clock.remaining())
+            except FingerprintError:
+                current = None
+            if current is None or current != self.record.verified_fingerprint:
+                status = TaskStatus.FAILED
+                stop_reason = "workspace_changed_after_verification: result is not approved"
+                self.update(review_passed=False)
         changes: dict[str, object] = {"status": status, "stop_reason": stop_reason}
         if summary:
             changes["summary"] = clip_words(summary, 150)

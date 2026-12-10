@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from agentstack.contracts import TaskRecord, TaskStatus, WorkspaceHandle
+from agentstack.director.orchestration_fingerprint import tree_fingerprint
 from agentstack.workspace.errors import MergeConflictError, WorkspaceError
 from agentstack.workspace.state import JsonTaskStore
 from agentstack.workspace.worktrees import WorktreeManager
@@ -73,6 +74,12 @@ def persist(
         text_hash="digest",
         max_usd=3.0,
         workspace=handle,
+        # Forged handles are deliberately unverified; ownership must reject them before use.
+        verified_fingerprint=(
+            tree_fingerprint(handle.path, timeout_s=10)
+            if handle.path == repo / ".agentstack/worktrees" / handle.task_id
+            else None
+        ),
         **extra,  # type: ignore[arg-type]
     )
     store.put(record)
@@ -173,6 +180,7 @@ def test_merge_brings_the_verified_changes_into_the_source_branch(
     handle = prepared(mgr, store, repo)
     (handle.path / "a.txt").write_text("one\nTWO\nthree\n")
     (handle.path / "new.txt").write_text("fresh\n")
+    persist(store, repo, handle)
     mgr.merge(handle)
     assert (repo / "a.txt").read_text() == "one\nTWO\nthree\n"
     assert (repo / "new.txt").read_text() == "fresh\n"
@@ -220,6 +228,7 @@ def test_merge_succeeds_once_review_is_approved(
 ) -> None:
     handle = prepared(mgr, store, repo, requires_review=True, review_passed=True)
     (handle.path / "new.txt").write_text("x")
+    persist(store, repo, handle, requires_review=True, review_passed=True)
     mgr.merge(handle)
     assert (repo / "new.txt").exists()
 
@@ -274,6 +283,7 @@ def test_merge_still_works_when_the_source_moved_forward_without_conflict(
 ) -> None:
     handle = prepared(mgr, store, repo)
     (handle.path / "new.txt").write_text("task\n")
+    persist(store, repo, handle)
     commit(repo, "other.txt", "someone else\n")
     mgr.merge(handle)
     assert (repo / "new.txt").exists()
@@ -285,6 +295,7 @@ def test_merge_conflict_preserves_the_source_and_keeps_the_task_diff(
 ) -> None:
     handle = prepared(mgr, store, repo)
     (handle.path / "a.txt").write_text("one\ntask change\nthree\n")
+    persist(store, repo, handle)
     tip = commit(repo, "a.txt", "one\nsource change\nthree\n")
     with pytest.raises(MergeConflictError):
         mgr.merge(handle)

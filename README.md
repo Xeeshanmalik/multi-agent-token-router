@@ -4,10 +4,12 @@ A local-first CLI that turns any git repository into a multi-agent development w
 Director routes each request to the cheapest agent that can pass the project's own verification
 (local Qwen → Codex → Claude Code, with the Google agent for long-context and audit work).
 
-**Status: Phase B code review cleared; live acceptance pending.** Local backends and adapters are implemented;
-`doctor --smoke` checks installed adapters after consent. Acceptance gaps and remaining agent
-fixes are tracked in [`docs/phase-b-integration.md`](docs/phase-b-integration.md).
-Director and later milestone commands remain stubs. The full spec is in
+**Status: M3 Director integration implemented; live acceptance pending.** `run`, `--dry-run`,
+`status`, `merge` and `discard` compose the routing, budget, workspace, verification and review
+services. Runtime usage and verification are tracked in [`docs/m3-integration.md`](docs/m3-integration.md).
+Phase B review evidence is in [`docs/phase-b-integration.md`](docs/phase-b-integration.md);
+its [live acceptance register](docs/phase-b-acceptance.md) remains pending.
+Later milestone commands remain stubs. The full spec is in
 [`docs/BUILD_PROMPT.md`](docs/BUILD_PROMPT.md), and the verified CLI flags are in
 [`docs/cli-contracts.md`](docs/cli-contracts.md).
 
