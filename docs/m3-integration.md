@@ -1,7 +1,37 @@
 # M3 combined integration
 
-Recorded 2026-12-10. Code implementation is under verification/review; **live acceptance
-remains pending**. Passing fake tests does not establish the five-task live demonstration.
+Recorded 2026-12-10. **Code integrated on the review branch, offline verified, independent
+review cleared; live acceptance pending.** Passing fake tests does not establish the
+five-task live demonstration. [PR #18](https://github.com/Xeeshanmalik/multi-agent-token-router/pull/18)
+is open for merge; this handoff does not merge it or advance to another milestone.
+
+## Final source and verification receipts
+
+Final reviewed source: `c87bdc1f3319e92abc8701c909ab6979f8759b35` on `integration/m3`.
+The independent reviewer reported **no remaining actionable findings** at that exact commit,
+independently passing **47 focused regression tests in 5.24 seconds**. The reviewer checked
+reused original blobs, token-bearing historical filenames, the permitted public-history
+control, both sides of task-local changes and bounded/fail-closed history inspection. The
+reviewer made no edits and did not rerun the full suite, wheel checks or CI. Earlier blocked
+review commits remain blocked; their passes are not substituted for this exact-source result.
+
+Coordinator verification of that source:
+
+- **912 offline tests passed in 66.09 seconds**; Ruff format/check passed (147 files), strict
+  mypy passed (79 source files), and `git diff --check` passed.
+- Built and installed its wheel offline in an isolated temporary target. From outside the
+  source repository, verified packaged imports/assets/migration/CLI, a fake plan/run/verify
+  lifecycle, fingerprint-collision refusal, approved merge, and task-history cloud refusal.
+- Final source CI passed on both platforms:
+  [Ubuntu](https://github.com/Xeeshanmalik/multi-agent-token-router/actions/runs/48494651566/job/148973819033)
+  completed 2026-12-10 07:20:41 UTC;
+  [macOS](https://github.com/Xeeshanmalik/multi-agent-token-router/actions/runs/48494651566/job/148973818802)
+  completed 2026-12-10 07:22:30 UTC. These jobs run lint, typing, the full fake/offline suite
+  and installed-wheel asset checks.
+
+The closeout after this source changes documentation only. No paid/live agent or model calls,
+model downloads, image pulls, global installations or persistent service changes were used.
+All outstanding live checks and their required consent remain explicitly pending below.
 
 ## Baseline and reconciliation
 
