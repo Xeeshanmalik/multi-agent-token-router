@@ -95,7 +95,7 @@ def run_task(
 
             stat = git(result.workspace.path, "diff", "--stat", timeout_s=5).stdout.strip()
             if stat:
-                typer.echo(stat)
+                typer.echo(redact(stat))
         if result.stop_reason == "fanout_requires_m7":
             typer.echo("Fan-out is not built yet; it arrives in M7.", err=True)
             raise typer.Exit(3)

@@ -42,3 +42,10 @@ def test_directory_link_inside_repository_cannot_hide_child_secret(tmp_path: Pat
     (config / "settings.py").write_text("api_key = 'synthetic-review-secret'\n")
     (source / "linked-config").symlink_to("../config", target_is_directory=True)
     assert check_privacy("review src/", RoutingContext(repo_root=tmp_path), Privacy()).local_only
+
+
+def test_current_path_metadata_is_scanned_for_secret_patterns(tmp_path: Path) -> None:
+    name = "sk-" + "s" * 24 + ".txt"
+    (tmp_path / name).write_text("safe content")
+    context = RoutingContext(repo_root=tmp_path, paths=[name])
+    assert check_privacy("review the changed file", context, Privacy()).local_only

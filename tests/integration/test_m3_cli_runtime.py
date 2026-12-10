@@ -347,3 +347,22 @@ def test_fanout_cannot_reroute_into_unapproved_low_cost_cloud_call(
     assert prompts == []
     assert cloud.calls == []
     assert JsonTaskStore(repo).list()[0].stop_reason == "fanout_requires_m7"
+
+
+def test_diff_stat_redacts_secret_bearing_filename(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token = "sk-" + "s" * 24
+    name = token + ".txt"
+    (repo / name).write_text("original")
+    git(repo, "add", name)
+    git(repo, "commit", "-q", "-m", "baseline")
+    adapter = FakeAdapter(
+        script=[FakeOutcome(files={name: "changed", "result.txt": "ok\n"})],
+        runs_dir=repo / ".agentstack/runs",
+    )
+    wire(monkeypatch, repo, {("local", 1): adapter})
+    result = runner.invoke(app, ["run", "fix result.txt", "@local"])
+    assert result.exit_code == 0, result.output
+    assert token not in result.output
+    assert "[REDACTED]" in result.output

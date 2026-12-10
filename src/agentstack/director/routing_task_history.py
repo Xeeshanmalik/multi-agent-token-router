@@ -42,6 +42,7 @@ def check_task_history(context: RoutingContext, policy: Privacy) -> list[str]:
         if not commits:
             return []
         paths: set[str] = set()
+        versions: set[str] = set()
         for commit in commits:
             changed = git(
                 root,
@@ -58,16 +59,45 @@ def check_task_history(context: RoutingContext, policy: Privacy) -> list[str]:
                 commit,
                 timeout_s=remaining(),
             ).stdout
-            paths.update(name for name in changed.split("\0") if name)
+            changed_paths = sorted({name for name in changed.split("\0") if name})
+            paths.update(changed_paths)
             if len(paths) > _OBJECTS:
                 return ["too many task-local history paths for complete privacy inspection"]
             if any(matching_glob(name, policy.local_only) for name in paths):
                 return ["task-local history touches a local_only path"]
+            if policy.secret_scan and any(find_secret_kinds(name) for name in paths):
+                return ["secret pattern in task-local changed path metadata"]
+            if policy.secret_scan and changed_paths:
+                parents = git(
+                    root, "rev-list", "--parents", "-n", "1", commit, timeout_s=remaining()
+                ).stdout.split()[1:]
+                for tree in [commit, *parents]:
+                    listing = git(
+                        root,
+                        "--literal-pathspecs",
+                        "ls-tree",
+                        "-r",
+                        "-z",
+                        tree,
+                        "--",
+                        *changed_paths,
+                        timeout_s=remaining(),
+                    ).stdout
+                    for entry in filter(None, listing.split("\0")):
+                        mode, kind, oid = entry.split("\t", 1)[0].split()
+                        if kind != "blob" or mode not in ("100644", "100755"):
+                            return ["historical links/submodules cannot be fully inspected"]
+                        versions.add(oid)
+                    if len(versions) > _OBJECTS:
+                        return ["too many task-local versions for complete privacy inspection"]
         if not policy.secret_scan:
             return []
-        objects = git(
+        introduced = git(
             root, "rev-list", "--objects", "--no-object-names", revision, timeout_s=remaining()
         ).stdout.splitlines()
+        # Reachability alone omits reused original blobs; both sides of each changed path
+        # must be inspected even if that object already existed before this task.
+        objects = set(introduced) | versions
         if len(objects) > _OBJECTS:
             return ["too many task-local objects for complete privacy inspection"]
         total = 0

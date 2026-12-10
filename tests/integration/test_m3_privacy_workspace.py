@@ -145,7 +145,9 @@ def test_overwritten_secret_in_removed_diff_side_blocks_cloud(tmp_path: Path) ->
     assert (record.workspace.path / "old.txt").read_text() == "safe replacement\n"
 
 
-@pytest.mark.parametrize("where", ["blob", "message", "private_path", "public"])
+@pytest.mark.parametrize(
+    "where", ["blob", "reused_blob", "filename_secret", "message", "private_path", "public"]
+)
 def test_task_history_cannot_hide_net_zero_private_changes(tmp_path: Path, where: str) -> None:
     class HistoryWorker(FakeAdapter):
         def run(self, task: TaskSpec, cwd: Path, readonly: bool, resume: str | None) -> AgentResult:
@@ -161,8 +163,15 @@ def test_task_history_cannot_hide_net_zero_private_changes(tmp_path: Path, where
                 )
             else:
                 name = "secret.env" if where == "private_path" else "temporary.txt"
+                if where == "filename_secret":
+                    name = "public/" + "sk-" + "s" * 24 + ".txt"
                 file = cwd / name
-                content = "api_key = 'synthetic-review-secret'" if where == "blob" else "safe"
+                file.parent.mkdir(parents=True, exist_ok=True)
+                content = (
+                    "api_key = 'synthetic-review-secret'"
+                    if where in ("blob", "reused_blob")
+                    else "safe"
+                )
                 file.write_text(content)
                 git(cwd, "add", name)
                 git(cwd, "commit", "-q", "-m", "intermediate")
@@ -180,6 +189,16 @@ def test_task_history_cannot_hide_net_zero_private_changes(tmp_path: Path, where
         runs_dir=tmp_path / "runs",
     )
     env = make_env(tmp_path, {("local", 1): local, ("codex", 2): cloud})
+    if where == "reused_blob":
+        (env.repo / "baseline-data.txt").write_text("api_key = 'synthetic-review-secret'")
+        git(env.repo, "add", "baseline-data.txt")
+        git(env.repo, "commit", "-q", "-m", "baseline")
+    elif where == "filename_secret":
+        original = env.repo / "original" / ("sk-" + "s" * 24 + ".txt")
+        original.parent.mkdir()
+        original.write_text("safe")
+        git(env.repo, "add", "original")
+        git(env.repo, "commit", "-q", "-m", "baseline")
     record = env.run("fix result.txt", forced_agent="local")
     assert record.status is (TaskStatus.PASSED if where == "public" else TaskStatus.FAILED)
     assert len(cloud.calls) == (1 if where == "public" else 0)

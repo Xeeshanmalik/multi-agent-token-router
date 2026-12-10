@@ -77,6 +77,10 @@ def check_privacy(task_text: str, context: RoutingContext, policy: Privacy) -> P
     references = [(p, "context paths") for p in context.paths]
     references += [(r, "task text") for r in extract_references(task_text)]
     for ref, source in references:
+        if policy.secret_scan:
+            findings += [
+                f"secret pattern '{kind}' in path reference" for kind in find_secret_kinds(ref)
+            ]
         findings += _check_reference(ref, f"reference in {source}", repo)
     if not findings:
         findings += check_task_history(context, policy)

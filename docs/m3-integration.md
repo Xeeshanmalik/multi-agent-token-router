@@ -123,6 +123,17 @@ pre-task repository history. Public task-history controls still permit fallback.
 offline suite with this correction passed **908 tests in 65.18 seconds**, with Ruff (147
 files) and strict mypy (79 source files) passing; final independent re-review is requested.
 
+Re-review of `f93646f` independently passed 43 focused tests but found that reachability-only
+enumeration misses reused baseline blobs/subtrees newly exposed by a task-local diff, and
+that changed path strings also need secret-pattern checks. The history guard now collects
+regular-file blob versions from both sides of every introduced commit's changed paths,
+regardless of original reachability, and deduplicates/bounds them with the introduced objects.
+Historical links/submodules fail inspection closed. Both current references and historical
+path metadata receive secret-pattern checks; CLI diff stats are redacted too. Regressions
+cover reused blobs/subtrees, token-bearing filenames and the public-history control. The
+full suite before the final diff-stat regression passed **911 tests in 66.11 seconds**;
+the final exact-tree suite/re-review are in progress.
+
 ## Pending acceptance and consent
 
 The five-task live M3 sample-repository demo is **not run and not passed**. It needs a separate
