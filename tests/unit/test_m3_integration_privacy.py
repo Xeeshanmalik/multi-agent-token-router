@@ -33,3 +33,12 @@ def test_directory_total_scan_budget_fails_closed(tmp_path: Path) -> None:
     result = check_privacy("review src/", RoutingContext(repo_root=tmp_path), Privacy())
     assert result.local_only
     assert any("too large" in reason for reason in result.reasons)
+
+
+def test_directory_link_inside_repository_cannot_hide_child_secret(tmp_path: Path) -> None:
+    source, config = tmp_path / "src", tmp_path / "config"
+    source.mkdir()
+    config.mkdir()
+    (config / "settings.py").write_text("api_key = 'synthetic-review-secret'\n")
+    (source / "linked-config").symlink_to("../config", target_is_directory=True)
+    assert check_privacy("review src/", RoutingContext(repo_root=tmp_path), Privacy()).local_only

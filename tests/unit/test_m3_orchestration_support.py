@@ -212,7 +212,10 @@ class FakeWorkspaces:
     """Hands out a real git repository as the 'worktree' and counts preparations."""
 
     def __init__(self, repo: Path) -> None:
+        from agentstack.workspace.git import git as managed_git
+
         self.repo = repo
+        self.base_commit = managed_git(repo, "rev-parse", "HEAD").stdout.strip()
         self.prepared: list[tuple[Path, str, bool]] = []
         self.writable_for_readonly = False
 
@@ -223,7 +226,7 @@ class FakeWorkspaces:
             repo_root=self.repo,
             path=self.repo,
             branch=None if readonly else f"agentstack/{task_id}",
-            base_commit="0" * 40,
+            base_commit=self.base_commit,
             readonly=readonly and not self.writable_for_readonly,
         )
 

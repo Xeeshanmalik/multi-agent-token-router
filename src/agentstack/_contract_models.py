@@ -196,6 +196,7 @@ class RoutingContext(_Record):
     """Repository references/context; privacy examines it before classifier input is clipped."""
 
     repo_root: Path
+    privacy_uncertain: bool = False
     paths: list[str] = Field(default_factory=list)
     status_summary: str = ""
     repo_map_excerpt: str = ""

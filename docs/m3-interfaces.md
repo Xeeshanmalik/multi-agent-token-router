@@ -238,6 +238,9 @@ legacy fingerprints fail merge closed. `Director.record_fanout(task, context, op
 decision)` is an explicit record-only M7 stop; it never reclassifies or promotes advisory
 cloud caps. Managed Git disables configured executable helpers as described in
 `m3-integration.md`; these are per-command overrides, not persistent configuration changes.
+`RoutingContext.privacy_uncertain` defaults to False and only narrows eligibility; it marks
+known workspace changes whose content cannot be completely inspected (for example deletion).
+It is a privacy guard input, not classifier context or permission to widen routing.
 
 The coordinator owns CLI wiring for run/status/merge/discard/dry-run and their integration
 tests. Agent components alone do not complete M3. Full acceptance needs fake end-to-end

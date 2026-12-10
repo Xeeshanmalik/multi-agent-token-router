@@ -44,22 +44,29 @@ def _paths(status: bytes) -> list[str]:
 
 def _hash_file(update: Callable[[bytes], object], root: Path, rel: str, deadline: float) -> None:
     target = root / rel
-    update(rel.encode("utf-8", errors="surrogateescape") + b"\0")
+    path_bytes = rel.encode("utf-8", errors="surrogateescape")
+    update(len(path_bytes).to_bytes(8, "big") + path_bytes)
+    content = hashlib.sha256()
     try:
         if time.monotonic() >= deadline:
             raise FingerprintError("deadline reached while fingerprinting files")
-        if target.exists() or target.is_symlink():
-            update(str(target.lstat().st_mode).encode() + b"\0")
+        mode = target.lstat().st_mode if target.exists() or target.is_symlink() else 0
+        update(mode.to_bytes(8, "big"))
         if target.is_symlink():
-            update(b"link:" + str(target.readlink()).encode("utf-8", errors="replace"))
+            update(b"L")
+            content.update(str(target.readlink()).encode("utf-8", errors="surrogateescape"))
         elif target.is_file():
+            update(b"F")
             with target.open("rb") as handle:
                 while chunk := handle.read(_CHUNK):
                     if time.monotonic() >= deadline:
                         raise FingerprintError("deadline reached while fingerprinting files")
-                    update(chunk)
+                    content.update(chunk)
+        elif target.is_dir():
+            raise FingerprintError("changed directories/submodules cannot be safely fingerprinted")
         else:
-            update(b"absent")
+            update(b"A")
+        update(content.digest())
     except OSError as exc:
         raise FingerprintError(f"cannot read {rel} ({type(exc).__name__})") from exc
 

@@ -85,6 +85,24 @@ fingerprint failure, before any reviewer dispatch; no safety assertion was weake
 The corrected source needs an independent exact-commit re-review; the initial blocked review
 does not clear it. Wheel revalidation and re-review results are recorded in the final handoff.
 
+Re-review of `866b070` independently passed 13 focused regressions but found three related
+P1s, so that commit also remained blocked. The next corrections:
+
+- Derive actual workspace paths from porcelain/untracked status and a no-renames diff against
+  the task's original base commit, including worker-committed changes. Git inspection failure
+  stops the task. Deleted changed files set a guard-only privacy-uncertainty flag rather than
+  silently accepting an unscannable former file; it never enters classifier input.
+- Fail directory scans closed on directory symlinks whose children were not traversed.
+- Frame fingerprint records unambiguously with path length, mode, explicit kind and a fixed
+  per-file SHA-256 digest. File bytes cannot impersonate another path's record. Changed
+  directories/submodules that cannot be fully fingerprinted fail approval closed.
+
+The additional regressions cover a failed committing worker with clean HEAD-relative status,
+failed Git inspection, deleted changed files, an internal directory link hiding a secret,
+and the deterministic two-files-to-one-file fingerprint collision. Unit fake workspaces now
+carry their real base SHA; intentionally forged handles remain unverified. Final verification
+and exact-commit re-review are pending for these additional corrections.
+
 ## Pending acceptance and consent
 
 The five-task live M3 sample-repository demo is **not run and not passed**. It needs a separate

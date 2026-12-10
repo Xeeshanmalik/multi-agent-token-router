@@ -74,7 +74,12 @@ def persist(
         text_hash="digest",
         max_usd=3.0,
         workspace=handle,
-        verified_fingerprint=tree_fingerprint(handle.path, timeout_s=10),
+        # Forged handles are deliberately unverified; ownership must reject them before use.
+        verified_fingerprint=(
+            tree_fingerprint(handle.path, timeout_s=10)
+            if handle.path == repo / ".agentstack/worktrees" / handle.task_id
+            else None
+        ),
         **extra,  # type: ignore[arg-type]
     )
     store.put(record)

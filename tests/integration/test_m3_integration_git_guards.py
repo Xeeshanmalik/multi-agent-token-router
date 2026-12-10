@@ -63,3 +63,15 @@ def test_configured_external_merge_driver_is_rejected_before_preparation(tmp_pat
     with pytest.raises(WorkspaceError, match="external Git merge drivers"):
         WorktreeManager(JsonTaskStore(repo)).prepare(repo, "unsafe", readonly=False)
     assert not (repo / ".agentstack").exists()
+
+
+def test_fingerprint_file_records_have_unambiguous_boundaries(tmp_path: Path) -> None:
+    repo = init_repo(tmp_path / "repo")
+    a, b = repo / "a.txt", repo / "b.txt"
+    a.write_text("a")
+    b.write_text("b")
+    before = tree_fingerprint(repo, timeout_s=10)
+    old_record = b"b.txt\0" + str(b.stat().st_mode).encode() + b"\0b"
+    a.write_bytes(b"a" + old_record)
+    b.unlink()
+    assert tree_fingerprint(repo, timeout_s=10) != before

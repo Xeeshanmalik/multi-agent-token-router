@@ -56,6 +56,8 @@ class _Repo:
 def check_privacy(task_text: str, context: RoutingContext, policy: Privacy) -> PrivacyVerdict:
     """Scan task text, context text and every file reference; lock to local on any doubt."""
     findings: list[str] = []
+    if context.privacy_uncertain:
+        findings.append("workspace changes cannot be completely inspected for privacy")
     if policy.secret_scan:
         sources = (
             ("task text", task_text),
@@ -144,6 +146,8 @@ def _check_directory(directory: Path, label: str, repo: _Repo) -> list[str]:
             if rel is not None and (glob := matching_glob(rel, repo.policy.local_only)):
                 return [f"{label} names a directory containing local_only glob '{glob}'"]
             if entry.is_symlink():
+                if entry.is_dir():
+                    return [f"{label} names a directory link that cannot be fully verified"]
                 target = repo.relative(entry.resolve(strict=False))
                 if target is None:
                     return [f"{label} names a directory with a symlink outside the repository"]

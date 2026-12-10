@@ -17,8 +17,10 @@ from agentstack.contracts import (
     WorkspaceHandle,
 )
 from agentstack.director.orchestration_fingerprint import FingerprintError, tree_fingerprint
+from agentstack.director.orchestration_fingerprint import _paths as status_paths
 from agentstack.director.orchestration_types import ChoiceKey, Clock
 from agentstack.director.task_notes import TaskNotes, clip_words
+from agentstack.workspace.git import git
 
 
 class RunState:
@@ -90,10 +92,46 @@ class RunState:
 
     def routing_context(self) -> RoutingContext:
         """The context for the privacy guard: supplied paths plus every path attempts changed."""
+        paths = [*self.context.paths, *self.changed_paths()]
+        uncertain = self.context.privacy_uncertain
+        if self.handle is not None:
+            timeout = min(5.0, self.clock.remaining())
+            status = git(
+                self.cwd,
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--untracked-files=all",
+                timeout_s=timeout,
+            ).stdout
+            live_paths = status_paths(status.encode("utf-8", errors="surrogateescape"))
+            # A worker may commit its changes. HEAD-relative status then looks clean, but
+            # the next provider must still inspect everything changed since this task began.
+            changed = git(
+                self.cwd,
+                "diff",
+                "--name-only",
+                "-z",
+                "--no-renames",
+                self.handle.base_commit,
+                "--",
+                ".",
+                ":(exclude).agentstack",
+                timeout_s=min(5.0, self.clock.remaining()),
+            ).stdout
+            live_paths += [name for name in changed.split("\0") if name]
+            paths += live_paths
+            # Deleted paths can still expose their former content in a provider's diff.
+            # We cannot scan a missing file, so that uncertainty must keep the task local.
+            uncertain |= any(
+                not (self.cwd / name).exists() and not (self.cwd / name).is_symlink()
+                for name in live_paths
+            )
         return self.context.model_copy(
             update={
                 "repo_root": self.handle.path if self.handle else self.context.repo_root,
-                "paths": [*self.context.paths, *self.changed_paths()],
+                "paths": list(dict.fromkeys(paths)),
+                "privacy_uncertain": uncertain,
             }
         )
 
