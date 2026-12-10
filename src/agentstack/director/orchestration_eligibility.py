@@ -4,6 +4,7 @@ Privacy only ever narrows: an agent the guard refused once stays refused for the
 task, so a local failure or new failure notes can never widen a lock.
 """
 
+import threading
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
@@ -18,7 +19,7 @@ from agentstack.contracts import (
     RunOptions,
     TaskSpec,
 )
-from agentstack.director.orchestration_types import Key
+from agentstack.director.orchestration_types import Clock, Key
 
 _REASON_CHARS = 300
 
@@ -69,10 +70,12 @@ class Eligibility:
         router: RoutingService,
         budget: BudgetService,
         adapters: Mapping[Key, Adapter],
+        clock: Clock,
     ) -> None:
         self._router = router
         self._budget = budget
         self._adapters = adapters
+        self._clock = clock
         self._probed: dict[Key, bool] = {}
         self.privacy_denied: set[AgentName] = set()
         self.budget_denied: set[AgentName] = set()
@@ -81,17 +84,47 @@ class Eligibility:
         """Adapter keys whose adapter reports itself available (a failing probe counts as no)."""
         for key, adapter in self._adapters.items():
             if key not in self._probed:
-                try:
-                    self._probed[key] = bool(adapter.available())
-                except Exception:
-                    self._probed[key] = False
+                self._probed[key] = self._probe(adapter)
         return sorted((k for k, ok in self._probed.items() if ok), key=lambda k: (k[1], k[0]))
+
+    def _probe(self, adapter: Adapter) -> bool:
+        """Bound the caller's wait for read-only availability by the whole-task deadline.
+
+        Native probes already have fixed I/O timeouts. If one outlives the task, its daemon
+        reader finishes independently; it can never authorize or dispatch a model call.
+        No later key is probed after expiry, and a timed-out key is cached unavailable.
+        """
+        if self._clock.expired():
+            return False
+        done = threading.Event()
+        result: list[bool | BaseException] = []
+
+        def read() -> None:
+            try:
+                result.append(bool(adapter.available()))
+            except Exception:
+                result.append(False)
+            except BaseException as exc:
+                result.append(exc)
+            finally:
+                done.set()
+
+        threading.Thread(target=read, daemon=True).start()
+        while not done.wait(max(min(self._clock.remaining(), 0.01), 0)):
+            if self._clock.expired():
+                return False
+        value = result[0]
+        if isinstance(value, BaseException):
+            raise value
+        return value and not self._clock.expired()
 
     def check(
         self, guard_task: TaskSpec, context: RoutingContext, options: RunOptions, cap: float
     ) -> Verdict:
         """Intersect availability, a budget preview and the guard for `guard_task`."""
         available = sorted({k[0] for k in self.available_keys()}, key=AGENT_NAMES.index)
+        if self._clock.expired():
+            return Verdict(allowed=[], available=available)
         snapshot = self._budget.preview(guard_task.id, estimates_for(options), cap)
         blocked = {
             agent: snapshot.reasons.get(agent, "not admitted by the budget guard")

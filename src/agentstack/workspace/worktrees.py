@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from agentstack.contracts import TaskRecord, TaskStatus, TaskStore, WorkspaceHandle
+from agentstack.director.orchestration_fingerprint import FingerprintError, tree_fingerprint
 from agentstack.workspace.errors import MergeConflictError, WorkspaceError, validate_task_id
 from agentstack.workspace.git import IDENTITY, SAFE, git
 from agentstack.workspace.locking import FileLock
@@ -130,6 +131,11 @@ class WorktreeManager:
             raise WorkspaceError("task requires an approved review before merge")
         root = handle.repo_root
         with FileLock(managed_dir(root) / "merge.lock"):
+            record = self._owned_record(handle)
+            if record.status is not TaskStatus.PASSED:
+                raise WorkspaceError("task is no longer passed")
+            if record.requires_review and record.review_passed is not True:
+                raise WorkspaceError("task no longer has approved review")
             self._merge_locked(handle, record)
         self._finish(record, TaskStatus.MERGED)
         self._remove(handle, force_branch=False)
@@ -145,7 +151,9 @@ class WorktreeManager:
             root, "merge-base", "--is-ancestor", handle.base_commit, before, check=False
         ).returncode:
             raise WorkspaceError("source branch no longer contains the task's base commit")
+        self._check_verified(wt, record)
         git(wt, "add", "-A")
+        self._check_verified(wt, record)
         if git(wt, "status", "--porcelain").stdout:
             msg = f"agentstack: task {handle.task_id}"
             git(wt, *IDENTITY, *SAFE, "commit", "--no-verify", "-q", "-m", msg)
@@ -164,6 +172,17 @@ class WorktreeManager:
             raise MergeConflictError(f"merge of {branch} conflicted{suffix}")
 
     # -- discard --------------------------------------------------------------------------
+
+    @staticmethod
+    def _check_verified(path: Path, record: TaskRecord) -> None:
+        if record.verified_fingerprint is None:
+            raise WorkspaceError("task has no verified content fingerprint; rerun verification")
+        try:
+            actual = tree_fingerprint(path, timeout_s=10)
+        except FingerprintError as exc:
+            raise WorkspaceError("verified content fingerprint is unavailable") from exc
+        if actual != record.verified_fingerprint:
+            raise WorkspaceError("task content changed after verification/review; refusing merge")
 
     def discard(self, handle: WorkspaceHandle) -> None:
         """Remove exactly this task's managed worktree and branch, then mark it discarded."""

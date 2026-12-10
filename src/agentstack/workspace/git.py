@@ -2,13 +2,15 @@
 
 import os
 import subprocess
+import time
 from pathlib import Path
 
+from agentstack.workspace.config_safety import SAFE as SAFE
+from agentstack.workspace.config_safety import driver_overrides
 from agentstack.workspace.errors import WorkspaceError
 
 _DROP_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX")
 IDENTITY = ["-c", "user.name=agentstack", "-c", "user.email=agentstack@localhost"]
-SAFE = ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"]
 
 
 def git(
@@ -17,15 +19,24 @@ def git(
     """Run `git <args>` in `cwd`; raise WorkspaceError on failure when `check` is set."""
     env = {k: v for k, v in os.environ.items() if k not in _DROP_ENV}
     env["GIT_TERMINAL_PROMPT"] = "0"
+    env["GIT_NO_LAZY_FETCH"] = "1"
+    deadline = time.monotonic() + timeout_s
+    overrides = driver_overrides(cwd, env, max(deadline - time.monotonic(), 0.001))
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise WorkspaceError("Git command deadline reached during configuration inspection")
+    if args and args[0] == "diff":
+        args = ("diff", "--no-ext-diff", "--no-textconv", *args[1:])
     try:
         done = subprocess.run(  # noqa: S603 - fixed argv, no shell
-            ["git", *args],  # noqa: S607
+            ["git", *SAFE, *overrides, *args],  # noqa: S607
             cwd=cwd,
             env=env,
             capture_output=True,
             text=True,
+            errors="surrogateescape",
             check=False,
-            timeout=timeout_s,
+            timeout=remaining,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise WorkspaceError(f"git {args[0]} failed: {exc}") from exc

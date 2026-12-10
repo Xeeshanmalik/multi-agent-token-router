@@ -180,18 +180,24 @@ def test_nonfinite_cap_is_rejected_without_state(
     assert not (repo / ".agentstack").exists()
 
 
-def model_services(reply: dict[str, object]) -> LocalServices:
+def model_services(
+    reply: dict[str, object], next_reply: dict[str, object] | None = None
+) -> LocalServices:
     """Provide real client request/stream/schema handling over an in-process fake transport."""
-    payload = {"choices": [{"delta": {"content": json.dumps(reply)}}]}
+    replies = [reply] if next_reply is None else [reply, next_reply]
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        current = replies.pop(0) if len(replies) > 1 else replies[0]
+        payload = {"choices": [{"delta": {"content": json.dumps(current)}}]}
+        return httpx.Response(200, text=f"data: {json.dumps(payload)}\n\ndata: [DONE]\n\n")
+
     gate = FifoGate(1)
     client = LocalClient(
         "http://127.0.0.1:8000/v1",
         "fake-model",
         lambda effort: {},
         gate=gate,
-        transport=httpx.MockTransport(
-            lambda req: httpx.Response(200, text=f"data: {json.dumps(payload)}\n\ndata: [DONE]\n\n")
-        ),
+        transport=httpx.MockTransport(respond),
     )
     return LocalServices(client, gate, lambda: True, "http://127.0.0.1:8000/v1")
 
@@ -306,3 +312,38 @@ def test_cli_cancellation_returns_130_and_keeps_terminal_state(
     assert record.stop_reason is not None
     assert record.stop_reason.startswith("cancelled")
     assert not (repo / "result.txt").exists()
+
+
+def test_fanout_cannot_reroute_into_unapproved_low_cost_cloud_call(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first = {
+        "task_type": "feature",
+        "complexity": 5,
+        "est_files_touched": 20,
+        "needs_design": True,
+        "context_tokens": 100,
+        "risk": "low",
+        "multimodal": False,
+        "confidence": 0.9,
+        "rationale": "Independent changes.",
+    }
+    local = model_services(first, {**first, "complexity": 3})
+    cloud = FakeAdapter(name="codex", tier=2, runs_dir=repo / ".agentstack/runs")
+    prompts = wire(monkeypatch, repo, {("codex", 2): cloud}, local=local)
+    result = runner.invoke(
+        app,
+        [
+            "run",
+            "implement a platform",
+            "@codex",
+            "--readonly",
+            "--max-usd",
+            "0.5",
+        ],
+    )
+    assert result.exit_code == 3, result.output
+    assert prompts == []
+    assert cloud.calls == []
+    assert JsonTaskStore(repo).list()[0].stop_reason == "fanout_requires_m7"

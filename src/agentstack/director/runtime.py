@@ -65,7 +65,7 @@ class Runtime:
     def authorize(self, options: RunOptions, decision: RoutingDecision) -> RunOptions:
         """Approve configured verification and any cloud fallback/review batch before dispatch."""
         if decision.fanout:
-            return options.model_copy(update={"dry_run": False})
+            raise RuntimeError("fan-out requires M7; advisory caps cannot authorize execution")
         verify = None
         if not (options.readonly or decision.readonly):
             verify = self.config.verify

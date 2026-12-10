@@ -21,6 +21,7 @@ from agentstack.contracts import (
 from agentstack.director.dispatcher import Dispatcher
 from agentstack.director.orchestration_choices import escalate, first_choice, lateral
 from agentstack.director.orchestration_eligibility import Eligibility, Verdict
+from agentstack.director.orchestration_fingerprint import FingerprintError, tree_fingerprint
 from agentstack.director.orchestration_state import RunState
 from agentstack.director.orchestration_types import PROVIDER_ERRORS, ChoiceKey, Key
 from agentstack.director.review import Reviewer
@@ -151,8 +152,12 @@ class Ladder:
         self, state: RunState, current: Key, step: Step, floor: int
     ) -> tuple[Key, RoutingDecision] | str:
         """Pick the next choice (lateral first after a provider error) or return a stop reason."""
+        if state.clock.expired():
+            return "deadline_exceeded: task deadline reached before fallback"
         spec = self.guard_spec(state, state.task.text)
         verdict = self._eligibility.check(spec, state.routing_context(), state.options, state.cap)
+        if state.clock.expired():
+            return "deadline_exceeded: task deadline reached during fallback eligibility"
         usable = self._unvisited(state, verdict)
         if step.kind in ("provider_error", "refused"):
             other = lateral(current, usable, self._config.routing.lateral, floor)
@@ -288,6 +293,13 @@ class Ladder:
             return Step("stop", f"verification_error: {type(exc).__name__}")
         state.log_attempt(attempt.model_copy(update={"verification": verify}))
         if verify.passed:
+            try:
+                fingerprint = tree_fingerprint(state.cwd, timeout_s=state.clock.remaining())
+            except FingerprintError:
+                return Step(
+                    "stop", "verification_fingerprint_unavailable: cannot bind verified files"
+                )
+            state.update(verified_fingerprint=fingerprint)
             return Step("passed")
         text = summarize_failure(verify.failure_tail, self._summarize, state.clock)
         if verify.timed_out and not text:

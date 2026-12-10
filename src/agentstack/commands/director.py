@@ -84,8 +84,11 @@ def run_task(
                 typer.echo("Fan-out is not built yet; it arrives in M7.", err=True)
                 raise typer.Exit(3)
             return
-        options = runtime.authorize(options, decision)
-        result = runtime.director.run(task, context, options)
+        if decision.fanout:
+            result = runtime.director.record_fanout(task, context, options, decision)
+        else:
+            options = runtime.authorize(options, decision)
+            result = runtime.director.run(task, context, options)
         _record(result, detail=True)
         if result.workspace is not None:
             from agentstack.workspace.git import git

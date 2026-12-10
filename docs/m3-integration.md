@@ -63,6 +63,28 @@ Independent exact-commit review is requested after this verified source is commi
 New CLI tests use scripted FakeAdapter instances, temporary git repositories and isolated
 global SQLite paths. Local runtime tests use a fake HTTP transport, not a real model/CLI.
 
+## Independent review corrections
+
+Review of initial commit `8d8f8e7` reproduced seven actionable findings. That initial review
+was blocked; its passing tests were not treated as review clearance. Corrections are:
+
+| Finding | Correction and regression evidence |
+|---|---|
+| Failed local work can introduce secrets only in the task worktree | Subsequent privacy checks resolve changed paths against the actual owned workspace; the source-context text and sticky prior exclusions remain. A failed local secret-writing worker cannot trigger cloud escalation. |
+| Fan-out planning caps can become paid execution after reclassification | The CLI records the already-planned M7 terminal stop without rerouting; runtime authorization rejects fan-out. A classifier scripted 5 then 3 cannot dispatch the forced $0.50 cloud route or ask for paid consent. |
+| Directory references and oversized file prefixes omit secret content | Scan directory children within count/byte bounds; oversized files/directories fail cloud admission closed instead of accepting an incomplete scan. |
+| Merge stages content changed after verification/review | Successful write verification persists a content fingerprint in TaskRecord. Final approval and merge compare it again; merge reloads state and checks before and after staging under its lock. Legacy passed records without a fingerprint require fresh verification. |
+| Managed Git can execute configured programs | Central managed Git disables hooks/fsmonitor/submodule recursion/lazy fetching, neutralizes all discovered clean/smudge/process filters and diff programs, and rejects configured external merge drivers. Fingerprints and adapter change detection use that runner. No repository/global Git configuration is edited. |
+| Availability probes overrun the task deadline | Wait for read-only probes only within the remaining task deadline, cache timed-out keys unavailable, and start no later probes after expiry. Native probes retain their existing fixed cleanup timeouts and may finish independently after the caller stops waiting. |
+| Verification output fragments leak split credentials | Buffer bounded whole lines before redaction; omit oversized lines entirely and keep private-key redaction state across lines/fragments/EOF. Logs and failure tails both use sanitized output. |
+
+Verification after these corrections: **892 offline tests passed in 59.92 seconds**;
+Ruff formatting/check passed (144 files); strict mypy passed (77 source files).
+`git diff --check` passed. One previous review test now expects an earlier verification
+fingerprint failure, before any reviewer dispatch; no safety assertion was weakened.
+The corrected source needs an independent exact-commit re-review; the initial blocked review
+does not clear it. Wheel revalidation and re-review results are recorded in the final handoff.
+
 ## Pending acceptance and consent
 
 The five-task live M3 sample-repository demo is **not run and not passed**. It needs a separate

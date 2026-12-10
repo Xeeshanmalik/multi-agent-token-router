@@ -30,6 +30,7 @@ from typing import Any
 import yaml
 
 from agentstack.contracts import SUMMARY_MAX_WORDS, ErrorKind, TaskSpec, WorkerResult
+from agentstack.workspace.git import git
 
 _PACKAGED_PRICES = Path(str(files("agentstack").joinpath("data", "prices.yaml")))
 PRICES_PATH = (
@@ -158,13 +159,7 @@ def write_raw(run_dir: Path, output: ProcessOutput) -> None:
 
 def git_changed_files(cwd: Path) -> list[str]:
     """Return paths changed against HEAD, untracked files included. Trust git over the agent."""
-    proc = subprocess.run(
-        ["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"],  # noqa: S607
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    proc = git(cwd, "status", "--porcelain=v1", "-z", "--untracked-files=all", check=False)
     if proc.returncode != 0:
         return []
     entries = proc.stdout.split("\0")

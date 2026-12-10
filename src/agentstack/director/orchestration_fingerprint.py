@@ -1,9 +1,12 @@
 """A content fingerprint of a git working tree, to detect a reviewer that changed files."""
 
 import hashlib
-import subprocess
+import time
 from collections.abc import Callable
 from pathlib import Path
+
+from agentstack.workspace.errors import WorkspaceError
+from agentstack.workspace.git import git
 
 _MAX_ENTRIES = 20_000
 _CHUNK = 1 << 20
@@ -15,15 +18,10 @@ class FingerprintError(RuntimeError):
 
 def _git(path: Path, args: list[str], timeout_s: float) -> bytes:
     try:
-        done = subprocess.run(  # noqa: S603 - fixed argv, no shell
-            ["git", "-C", str(path), *args],  # noqa: S607
-            capture_output=True,
-            timeout=timeout_s,
-            check=True,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
+        done = git(path, *args, timeout_s=timeout_s)
+    except (OSError, WorkspaceError) as exc:
         raise FingerprintError(f"git {args[0]} failed ({type(exc).__name__})") from exc
-    return done.stdout
+    return done.stdout.encode("utf-8", errors="surrogateescape")
 
 
 def _paths(status: bytes) -> list[str]:
@@ -44,15 +42,21 @@ def _paths(status: bytes) -> list[str]:
     return paths
 
 
-def _hash_file(update: Callable[[bytes], object], root: Path, rel: str) -> None:
+def _hash_file(update: Callable[[bytes], object], root: Path, rel: str, deadline: float) -> None:
     target = root / rel
     update(rel.encode("utf-8", errors="surrogateescape") + b"\0")
     try:
+        if time.monotonic() >= deadline:
+            raise FingerprintError("deadline reached while fingerprinting files")
+        if target.exists() or target.is_symlink():
+            update(str(target.lstat().st_mode).encode() + b"\0")
         if target.is_symlink():
             update(b"link:" + str(target.readlink()).encode("utf-8", errors="replace"))
         elif target.is_file():
             with target.open("rb") as handle:
                 while chunk := handle.read(_CHUNK):
+                    if time.monotonic() >= deadline:
+                        raise FingerprintError("deadline reached while fingerprinting files")
                     update(chunk)
         else:
             update(b"absent")
@@ -62,14 +66,21 @@ def _hash_file(update: Callable[[bytes], object], root: Path, rel: str) -> None:
 
 def tree_fingerprint(path: Path, *, timeout_s: float) -> str:
     """Hash HEAD plus the content of every changed or untracked file under `path`."""
-    timeout = max(timeout_s, 0.1)
-    head = _git(path, ["rev-parse", "HEAD"], timeout).strip()
-    root = Path(_git(path, ["rev-parse", "--show-toplevel"], timeout).decode().strip())
-    status = _git(path, ["status", "--porcelain=v1", "-z", "--untracked-files=all"], timeout)
+    deadline = time.monotonic() + timeout_s
+
+    def remaining() -> float:
+        value = deadline - time.monotonic()
+        if value <= 0:
+            raise FingerprintError("fingerprint deadline reached")
+        return value
+
+    head = _git(path, ["rev-parse", "HEAD"], remaining()).strip()
+    root = Path(_git(path, ["rev-parse", "--show-toplevel"], remaining()).decode().strip())
+    status = _git(path, ["status", "--porcelain=v1", "-z", "--untracked-files=all"], remaining())
     names = sorted(set(_paths(status)))
     if len(names) > _MAX_ENTRIES:
         raise FingerprintError(f"more than {_MAX_ENTRIES} changed paths")
     digest = hashlib.sha256(head)
     for rel in names:
-        _hash_file(digest.update, root, rel)
+        _hash_file(digest.update, root, rel, deadline)
     return digest.hexdigest()

@@ -232,6 +232,13 @@ status and timestamps. Attempt n spans workers, reviewers and tier 0 within one 
 
 ## Completion and validation
 
+Coordinator integration adds optional `TaskRecord.verified_fingerprint` for write acceptance:
+verification seals the actual content, approval and managed merge compare it again. Missing
+legacy fingerprints fail merge closed. `Director.record_fanout(task, context, options,
+decision)` is an explicit record-only M7 stop; it never reclassifies or promotes advisory
+cloud caps. Managed Git disables configured executable helpers as described in
+`m3-integration.md`; these are per-command overrides, not persistent configuration changes.
+
 The coordinator owns CLI wiring for run/status/merge/discard/dry-run and their integration
 tests. Agent components alone do not complete M3. Full acceptance needs fake end-to-end
 coverage, combined verification/review and a separately authorized live five-task demo.

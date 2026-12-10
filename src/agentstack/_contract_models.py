@@ -308,6 +308,7 @@ class TaskRecord(_Record):
     requires_review: bool = False
     review_passed: bool | None = None
     stop_reason: str | None = None
+    verified_fingerprint: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
 class BudgetDeniedError(RuntimeError):

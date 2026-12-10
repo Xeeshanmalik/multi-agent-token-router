@@ -228,7 +228,9 @@ def test_the_privacy_guard_is_rechecked_before_the_review(tmp_path: Path) -> Non
     assert adapters[("claude", 3)].calls == []
 
 
-def test_review_fails_closed_when_the_diff_cannot_be_fingerprinted(tmp_path: Path) -> None:
+def test_verification_fails_closed_before_review_when_diff_cannot_be_fingerprinted(
+    tmp_path: Path,
+) -> None:
     adapters = ladder(tmp_path)
     h = build(tmp_path, adapters, risky())
     plain = tmp_path / "not-a-repo"
@@ -236,7 +238,7 @@ def test_review_fails_closed_when_the_diff_cannot_be_fingerprinted(tmp_path: Pat
     h.workspaces.repo = plain
     record = h.run()
     assert record.status is TaskStatus.FAILED
-    assert (record.stop_reason or "").startswith("review_unavailable")
+    assert (record.stop_reason or "").startswith("verification_fingerprint_unavailable")
     assert adapters[("google", 2)].calls == []
     assert adapters[("claude", 3)].calls == []
 

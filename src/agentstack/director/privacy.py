@@ -20,6 +20,7 @@ from agentstack.director.routing_refs import extract_references, is_env_or_home
 from agentstack.director.routing_secrets import find_secret_kinds
 
 MAX_FILE_SCAN_BYTES = 1 << 20
+MAX_DIR_SCAN_BYTES = 4 << 20
 MAX_DIR_ENTRIES = 2000
 MAX_WILDCARD_MATCHES = 500
 _WILDCARD_CHARS = frozenset("*?[")
@@ -134,6 +135,7 @@ def _walk(directory: Path) -> Iterator[Path]:
 
 
 def _check_directory(directory: Path, label: str, repo: _Repo) -> list[str]:
+    scanned_bytes = 0
     try:
         for count, entry in enumerate(_walk(directory), start=1):
             if count > MAX_DIR_ENTRIES:
@@ -147,6 +149,12 @@ def _check_directory(directory: Path, label: str, repo: _Repo) -> list[str]:
                     return [f"{label} names a directory with a symlink outside the repository"]
                 if glob := matching_glob(target, repo.policy.local_only):
                     return [f"{label} names a directory linking to local_only glob '{glob}'"]
+            if repo.policy.secret_scan and entry.is_file():
+                scanned_bytes += entry.stat().st_size
+                if scanned_bytes > MAX_DIR_SCAN_BYTES:
+                    return [f"{label} names a directory too large for complete secret scanning"]
+                if findings := _scan_file(entry, label):
+                    return findings
     except (OSError, RuntimeError):
         return [f"{label} names a directory that could not be fully read"]
     return []
@@ -155,7 +163,10 @@ def _check_directory(directory: Path, label: str, repo: _Repo) -> list[str]:
 def _scan_file(path: Path, label: str) -> list[str]:
     try:
         with path.open("rb") as handle:
-            text = handle.read(MAX_FILE_SCAN_BYTES).decode("utf-8", errors="replace")
+            data = handle.read(MAX_FILE_SCAN_BYTES + 1)
+            if len(data) > MAX_FILE_SCAN_BYTES:
+                return [f"{label} names a file too large for complete secret scanning"]
+            text = data.decode("utf-8", errors="replace")
     except OSError:
         return [f"{label} names a file that could not be read for secret scanning"]
     return [f"secret pattern '{kind}' in file named by {label}" for kind in find_secret_kinds(text)]
