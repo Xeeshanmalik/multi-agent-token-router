@@ -113,6 +113,16 @@ configuration and never sends baseline file contents to a classifier or provider
 cover overwritten secrets, oversized/missing originals, public originals, CRLF and the
 explicit disabled-secret-scan control. The final exact-source checks/review are pending.
 
+Re-review of `7e516d6` independently passed 39 focused tests and confirmed the original/current
+version fix, but remained blocked on net-zero task-local history: a worker could commit a
+secret and then remove it, leaving it visible to a normal history review. The guard now also
+checks task-local commits, changed path globs and all newly reachable immutable objects,
+including commit messages. It caps that inspection at 100 commits, 512 paths/objects, 1 MiB
+per object and 4 MiB total; errors/limits deny cloud eligibility. It does not inspect arbitrary
+pre-task repository history. Public task-history controls still permit fallback. The full
+offline suite with this correction passed **908 tests in 65.18 seconds**, with Ruff (147
+files) and strict mypy (79 source files) passing; final independent re-review is requested.
+
 ## Pending acceptance and consent
 
 The five-task live M3 sample-repository demo is **not run and not passed**. It needs a separate

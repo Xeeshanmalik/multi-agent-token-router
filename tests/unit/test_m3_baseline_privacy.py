@@ -60,4 +60,4 @@ def test_unavailable_baseline_fails_privacy_closed(tmp_path: Path) -> None:
     context = RoutingContext(repo_root=tmp_path, paths=["old.txt"], base_commit="f" * 40)
     result = check_privacy("review old.txt", context, Privacy())
     assert result.local_only
-    assert any("baseline" in reason for reason in result.reasons)
+    assert "task-local history cannot be safely inspected" in result.reasons

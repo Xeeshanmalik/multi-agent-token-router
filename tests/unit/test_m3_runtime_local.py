@@ -9,7 +9,7 @@ import pytest
 
 from agentstack.adapters.fake import FakeAdapter
 from agentstack.config import Config
-from agentstack.contracts import RoutingContext, TaskSpec
+from agentstack.contracts import AgentResult, RoutingContext, TaskSpec
 from agentstack.director.runtime import build_runtime
 from agentstack.director.runtime_local import LocalAnswer, LocalServices, LocalWorker
 from agentstack.llm.local_client import FifoGate, LocalClient, LocalClientError
@@ -65,7 +65,7 @@ def test_external_qwen_waits_for_shared_gate_and_reduces_timeout(
     timeouts: list[float] = []
     fake = FakeAdapter(runs_dir=tmp_path / "runs")
 
-    def run(task: TaskSpec, cwd: Path, readonly: bool, resume: str | None):
+    def run(task: TaskSpec, cwd: Path, readonly: bool, resume: str | None) -> AgentResult:
         timeouts.append(task.timeout_s)
         dispatched.set()
         return fake.run(task, cwd, readonly, resume)
