@@ -1,7 +1,8 @@
 # M3 interface and ownership freeze
 
-Status: **preparation only**. No Director service implementation or agent execution is
-authorized by publishing this seed. Phase B merged in PR #13 as `ee60146`; reviewed source
+Original seed status: **preparation only**; publishing it did not start agent execution.
+M3 components have since merged; see `m3-integration.md` for runtime integration status.
+Phase B merged in PR #13 as `ee60146`; reviewed source
 was `d6d0043`. See `phase-b-acceptance.md` for live checks that remain pending.
 
 All consumers import shared records/protocols from `agentstack.contracts`. Its coordinator-owned
@@ -53,6 +54,8 @@ finite and non-negative; timestamps are timezone aware.
 - `RunOptions`: `forced_agent`, `readonly`, `dry_run`, optional `max_usd` (zero allowed),
   `approved_verify`, `approved_cloud_caps`. Only coordinator composition may grant the
   approved command/caps following the relevant user authorization; task prose cannot.
+  Coordinator planning may quote caps with dry_run=True; these are advisory, never permission
+  to execute. Execution options are produced only after the relevant approvals.
 - `CategorySample`: task ID/type, starting tier, final starting-tier pass/fail and creation
   time. Failed verification or a blocking review counts as a starting-tier failure.
 - `WorkspaceHandle`: task ID, canonical source root, managed path, branch (None for detached

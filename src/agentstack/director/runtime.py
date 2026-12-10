@@ -1,0 +1,194 @@
+"""Coordinator-owned composition for M3; constructors never start model servers."""
+
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+
+from agentstack.adapters._common import redact
+from agentstack.adapters.claude_code import ClaudeCodeAdapter
+from agentstack.adapters.codex import CodexAdapter
+from agentstack.adapters.google import GoogleAdapter
+from agentstack.config import GLOBAL_DIR, Config
+from agentstack.contracts import Adapter, AgentName, RoutingDecision, RunOptions
+from agentstack.director.budget import BudgetGuard
+from agentstack.director.orchestrator import Director
+from agentstack.director.policy import Router
+from agentstack.director.runtime_local import (
+    LocalAnswer,
+    LocalServices,
+    LocalWorker,
+    local_services,
+)
+from agentstack.director.verify import CommandVerifier
+from agentstack.telemetry.db import SqliteTelemetryStore
+from agentstack.workspace.state import JsonTaskStore, managed_dir
+from agentstack.workspace.worktrees import WorktreeManager
+
+Approval = Callable[[str, str], bool]
+
+
+@dataclass
+class Runtime:
+    """An explicitly closed runtime with per-task authorization, never implicit paid consent."""
+
+    director: Director
+    config: Config
+    approve: Approval
+    local: LocalServices | None
+    _approved: dict[AgentName, float] = field(default_factory=dict)
+
+    def close(self) -> None:
+        """Close the owned local HTTP client on success, failure or cancellation."""
+        if self.local is not None:
+            self.local.client.close()
+
+    def preview_options(
+        self, *, agent: AgentName | None, readonly: bool, max_usd: float | None
+    ) -> RunOptions:
+        """Quote conservative per-call reservations for planning; this grants no paid consent."""
+        cap = (
+            min(self.config.budgets.per_task_usd_max, max_usd)
+            if max_usd is not None
+            else (self.config.budgets.per_task_usd_max)
+        )
+        caps: dict[AgentName, float] = {a: cap for a in ("codex", "google", "claude")}
+        return RunOptions(
+            forced_agent=agent,
+            readonly=readonly,
+            dry_run=True,
+            max_usd=max_usd,
+            approved_cloud_caps=caps,
+        )
+
+    def authorize(self, options: RunOptions, decision: RoutingDecision) -> RunOptions:
+        """Approve configured verification and any cloud fallback/review batch before dispatch."""
+        if decision.fanout:
+            return options.model_copy(update={"dry_run": False})
+        verify = None
+        if not (options.readonly or decision.readonly):
+            verify = self.config.verify
+            if not verify:
+                raise RuntimeError("configure verify in agentstack.yaml before a write run")
+            if not self.approve(
+                f"Run configured verification: {redact(verify)}", "local command execution"
+            ):
+                raise RuntimeError("verification command was not approved; nothing dispatched")
+        candidates = [a for a in decision.candidates if a != "local"]
+        caps: dict[AgentName, float] = {a: options.approved_cloud_caps[a] for a in candidates}
+        if caps:
+            cap = max(caps.values())
+            names = ", ".join(caps)
+            allowed = self.approve(
+                f"Allow {names} calls including fallback/review (CLI default models)",
+                f"up to ${cap:.2f} task admission cap; actual prices may be unknown; "
+                "Codex/Google have no native USD billing cap",
+            )
+            if not allowed:
+                caps = {}
+        self._approved = caps
+        return options.model_copy(
+            update={
+                "dry_run": False,
+                "approved_verify": verify,
+                "approved_cloud_caps": caps,
+            }
+        )
+
+    def confirm_paid(self, agent: AgentName, amount: float) -> bool:
+        """Honor only this task's already-confirmed cloud batch and amount."""
+        return agent in self._approved and amount <= self._approved[agent]
+
+
+def telemetry_path() -> Path:
+    """Return the global budget/history DB shared across projects."""
+    return GLOBAL_DIR / "telemetry.db"
+
+
+def build_runtime(
+    repo: Path,
+    config: Config,
+    approve: Approval,
+    *,
+    adapters: Mapping[tuple[AgentName, int], Adapter] | None = None,
+    local: LocalServices | None = None,
+    db_path: Path | None = None,
+) -> Runtime:
+    """Compose real services, with injected adapters/local services for offline testing.
+
+    A supplied adapters mapping disables automatic local/backend discovery. No constructor
+    creates durable state; local discovery only reads hardware/registry data.
+    """
+    owned_local = local if adapters is not None else local or local_services(config, repo)
+    try:
+        return _compose(repo, config, approve, adapters, owned_local, db_path)
+    except BaseException:
+        if owned_local is not None:
+            owned_local.client.close()
+        raise
+
+
+def _compose(
+    repo: Path,
+    config: Config,
+    approve: Approval,
+    adapters: Mapping[tuple[AgentName, int], Adapter] | None,
+    local: LocalServices | None,
+    db_path: Path | None,
+) -> Runtime:
+    directory = managed_dir(repo)
+    runs = directory / "runs"
+    database = db_path or telemetry_path()
+    tasks = JsonTaskStore(repo)
+    telemetry = SqliteTelemetryStore(database, store_text=config.telemetry.store_text)
+    available: dict[tuple[AgentName, int], Adapter] = dict(adapters or {})
+    if adapters is None:
+        available.update(
+            {
+                ("codex", 2): CodexAdapter(config.agents.codex, runs),
+                ("google", 2): GoogleAdapter(
+                    config.google_agent, config.agents.google, runs_dir=runs
+                ),
+                ("claude", 3): ClaudeCodeAdapter(
+                    config.agents.claude, runs, trusted=config.is_repo_trusted(repo)
+                ),
+            }
+        )
+        if local is not None:
+            available[("local", 0)] = LocalAnswer(local, config, runs)
+            available[("local", 1)] = LocalWorker(local, config, runs)
+
+    def summarize(text: str, max_tokens: int, deadline: float | None) -> str:
+        if local is None:
+            raise RuntimeError("local summarizer unavailable")
+        return local.client.chat(
+            [
+                {"role": "system", "content": "Summarize the verification failure. No tools."},
+                {"role": "user", "content": text},
+            ],
+            effort="off",
+            max_tokens=max_tokens,
+            deadline=deadline,
+        ).text
+
+    # The callback is bound after the Director is composed; it is never invoked by construction.
+    def confirm_paid(agent: AgentName, amount: float) -> bool:
+        return runtime.confirm_paid(agent, amount)
+
+    director = Director(
+        config=config,
+        router=Router(config, local.client if local else None),
+        budget=BudgetGuard(database, config.budgets, now=lambda: datetime.now().astimezone()),
+        workspaces=WorktreeManager(tasks),
+        tasks=tasks,
+        verifier=CommandVerifier(runs),
+        telemetry=telemetry,
+        adapters=available,
+        confirm_paid=confirm_paid,
+        summarize=summarize,
+        monotonic=time.monotonic,
+        now=lambda: datetime.now(UTC),
+    )
+    runtime = Runtime(director, config, approve, local)
+    return runtime

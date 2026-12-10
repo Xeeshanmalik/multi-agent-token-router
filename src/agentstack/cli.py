@@ -12,6 +12,7 @@ from rich.console import Console
 
 from agentstack import __version__
 from agentstack.commands import backend
+from agentstack.commands import director as director_commands
 from agentstack.contracts import AGENT_NAMES, AgentName
 
 EXIT_NOT_IMPLEMENTED = 3
@@ -100,8 +101,9 @@ def run(
     max_usd: Annotated[float | None, typer.Option(help="Cap spend for this task.", min=0)] = None,
 ) -> None:
     """Route, run, verify and (if needed) escalate one task."""
-    parse_agent_tag(agent)
-    _not_yet("run", "M3")
+    director_commands.run_task(
+        task, parse_agent_tag(agent), dry_run=dry_run, readonly=readonly, max_usd=max_usd
+    )
 
 
 @app.command()
@@ -113,19 +115,19 @@ def plan(epic: Annotated[str, typer.Argument(help="The epic to fan out.")]) -> N
 @app.command()
 def status(task_id: Annotated[str | None, typer.Argument(metavar="ID")] = None) -> None:
     """Show task states."""
-    _not_yet("status", "M3")
+    director_commands.show_status(task_id)
 
 
 @app.command()
 def merge(task_id: Annotated[str, typer.Argument(metavar="ID")]) -> None:
     """Merge a passed task's worktree into the current branch (never pushes)."""
-    _not_yet("merge", "M3")
+    director_commands.change_workspace(task_id, discard=False)
 
 
 @app.command()
 def discard(task_id: Annotated[str, typer.Argument(metavar="ID")]) -> None:
     """Drop a task's worktree and branch."""
-    _not_yet("discard", "M3")
+    director_commands.change_workspace(task_id, discard=True)
 
 
 @app.command()

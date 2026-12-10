@@ -126,6 +126,7 @@ class LocalClient:
         reasoning: ReasoningMapper,
         *,
         max_concurrency: int = 1,
+        gate: FifoGate | None = None,
         timeout_s: float = 300.0,
         retries: int = 2,
         transport: httpx.BaseTransport | None = None,
@@ -136,7 +137,7 @@ class LocalClient:
         self._timeout_s = timeout_s
         self._retries = retries
         self._sleep = sleep
-        self._gate = FifoGate(max_concurrency)
+        self._gate = gate if gate is not None else FifoGate(max_concurrency)
         self._http = httpx.Client(
             base_url=endpoint,
             transport=transport,
