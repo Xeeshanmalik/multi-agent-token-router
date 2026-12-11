@@ -21,6 +21,7 @@ MANAGED_PREFIX = ".agentstack/"
 DEFAULT_GIT_TIMEOUT_S = 120.0
 _COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 BINARY_SNIFF_BYTES = 8192
+MAX_GIT_OUTPUT_BYTES = 8 << 20
 
 
 @dataclass(frozen=True)
@@ -49,7 +50,13 @@ def _git(root: Path, deadline: float | None, *args: str) -> str:
     if budget <= 0:
         raise RepositoryMapError("deadline reached before Git inventory")
     try:
-        return git(root, "--no-optional-locks", *args, timeout_s=budget).stdout
+        return git(
+            root,
+            "--no-optional-locks",
+            *args,
+            timeout_s=budget,
+            max_output_bytes=MAX_GIT_OUTPUT_BYTES,
+        ).stdout
     except WorkspaceError as exc:
         raise RepositoryMapError(f"Git inventory failed safely: {exc}") from exc
 

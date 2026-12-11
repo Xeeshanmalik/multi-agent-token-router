@@ -212,3 +212,12 @@ def test_cache_write_leaves_no_temp_files(repo: Path) -> None:
     _build(repo, FakeLocal())
     names = [p.name for p in (repo / ".agentstack" / "cache").iterdir()]
     assert names == [f"repomap-{run_git(repo, 'rev-parse', 'HEAD').strip()}.json"]
+
+
+def test_secret_like_symbol_metadata_is_redacted_before_persisting(repo: Path) -> None:
+    key = "AKIA" + "Q" * 16
+    write(repo, {"secret_name.py": f"class {key}:\n    pass\n"})
+    snapshot = _build(repo, FakeLocal())
+    symbol_file = next(f for f in snapshot.files if f.path == "secret_name.py")
+    assert symbol_file.symbols[0].name == "[REDACTED]"
+    assert key not in _cache_file(repo).read_text()

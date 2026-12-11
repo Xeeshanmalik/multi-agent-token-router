@@ -153,6 +153,13 @@ def test_tree_sitter_lines_survive_non_ascii_text() -> None:
     assert _table("u.js", data) == [("after", "function", 3, 4)]
 
 
+def test_computed_method_names_do_not_copy_expression_bodies() -> None:
+    data = b'class View { [(() => { return "BODY_SENTINEL_42"; })()]() {} }\n'
+    parsed = parse_file("view.js", data)
+    assert parsed.parser == "tree_sitter"
+    assert [s.name for s in parsed.symbols] == ["View", "View.[computed]"]
+
+
 def test_tree_sitter_syntax_error_is_labelled_lexical() -> None:
     parsed = parse_file("bad.ts", b"function ok() {}\nclass Broken {\n")
     assert (parsed.parser, parsed.warning) == ("lexical", "syntax error; lexical fallback")

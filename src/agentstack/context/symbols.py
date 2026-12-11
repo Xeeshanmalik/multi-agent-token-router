@@ -20,7 +20,7 @@ from agentstack.context.symbols_treesitter import (
 )
 from agentstack.contracts import MapSymbol
 
-SYMBOLS_VERSION = "agentstack-symbols/1"
+SYMBOLS_VERSION = "agentstack-symbols/2"
 ParserLabel = Literal["python_ast", "tree_sitter", "lexical"]
 
 _TREE_SITTER: dict[str, tuple[str, Grammar]] = {

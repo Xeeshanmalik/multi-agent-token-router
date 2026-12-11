@@ -54,7 +54,9 @@ def load_cache(root: Path, head: str) -> tuple[dict[str, CachedFile], str | None
     """Return reusable records by path, plus a warning when an existing cache was ignored."""
     try:
         directory = _cache_dir(root, create=False)
-        fd = os.open(directory / f"repomap-{head}.json", os.O_RDONLY | os.O_NOFOLLOW)
+        fd = os.open(
+            directory / f"repomap-{head}.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        )
     except FileNotFoundError:
         return {}, None
     except OSError:
