@@ -4,26 +4,21 @@ from datetime import date
 from enum import StrEnum
 from importlib.resources import files
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Any, Literal, Self
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
-AgentName = Literal["local", "codex", "google", "claude"]
-
+from agentstack._context_models import TaskContextState
+from agentstack._contract_base import AgentName as AgentName
+from agentstack._contract_base import AttemptRole as AttemptRole
+from agentstack._contract_base import Usd as Usd
+from agentstack._contract_base import WorkerStatus as WorkerStatus
+from agentstack._contract_base import _Record
 
 AGENT_NAMES: tuple[AgentName, ...] = ("local", "codex", "google", "claude")
 
 
 ErrorKind = Literal["none", "auth", "rate_limit", "timeout", "tool_denied", "crash", "schema"]
-
-
-WorkerStatus = Literal["done", "partial", "failed"]
-
-
-AttemptRole = Literal["worker", "review", "tier0"]
-
-
-Usd = Annotated[float, Field(ge=0, allow_inf_nan=False, strict=True)]
 
 
 DecisionLayer = Literal["policy", "classifier", "heuristic", "meta_router", "forced"]
@@ -188,10 +183,6 @@ def telemetry_schema_sql() -> str:
     return files("agentstack.telemetry").joinpath("schema.sql").read_text(encoding="utf-8")
 
 
-class _Record(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-
 class RoutingContext(_Record):
     """Repository references/context; privacy examines it before classifier input is clipped."""
 
@@ -311,6 +302,13 @@ class TaskRecord(_Record):
     review_passed: bool | None = None
     stop_reason: str | None = None
     verified_fingerprint: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    context: TaskContextState | None = None
+
+    @model_validator(mode="after")
+    def _context_task(self) -> Self:
+        if self.context is not None and self.context.task_id != self.id:
+            raise ValueError("task context belongs to another task")
+        return self
 
 
 class BudgetDeniedError(RuntimeError):

@@ -1,5 +1,16 @@
 # CLI contracts (verified)
 
+M4 preparation on 2026-12-10 checked `rg 16.0.0` help/version (`--json`, `-F`, `-n`,
+`-g`, `--max-count`, `--max-columns`, `--no-config`). The isolated project now locks
+Tree-sitter 0.27.0 with JavaScript 0.25.0 and TypeScript/TSX 0.23.2 grammars. Installed
+`Language(grammar)` / `Parser(language).parse(bytes)` APIs and valid sample trees were
+verified directly; Python map extraction will use stdlib AST. These are preparation checks,
+not map/selection implementation or live acceptance. See [`m4-plan.md`](m4-plan.md).
+
+User scope decision 2026-12-11: M4 includes the minimal recorded token-comparison view in
+existing `stats --since`; `--web` and general dashboards remain M5. Implementation is gated
+on a later go. This preparation does not change command execution or add flags.
+
 M3 integration rechecked `agentstack run --help`, `git --version` (2.56.1),
 `git worktree -h` and `git status -h` on 2026-12-10 without paid calls. The existing
 `run TASK [@agent] [--dry-run] [--readonly] [--max-usd N]` surface is retained, together

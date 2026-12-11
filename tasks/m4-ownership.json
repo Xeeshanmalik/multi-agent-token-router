@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "default_owner": "coordinator",
+  "implementation_gate": "explicit GO M4 implementation",
+  "agents": {
+    "B1": {
+      "branch": "m4/b1-maps", "worktree": "/private/tmp/agentstack-m4-b1",
+      "owned": [
+        "src/agentstack/context/repomap.py", "src/agentstack/context/map_*.py",
+        "src/agentstack/context/symbols.py", "src/agentstack/context/symbols_*.py",
+        "src/agentstack/context/cache.py", "src/agentstack/context/cache_*.py",
+        "tests/unit/test_m4_map_*.py", "tests/integration/test_m4_map_*.py"
+      ]
+    },
+    "B2": {
+      "branch": "m4/b2-briefs", "worktree": "/private/tmp/agentstack-m4-b2",
+      "owned": [
+        "src/agentstack/context/briefs.py", "src/agentstack/context/brief_*.py",
+        "src/agentstack/context/state.py", "src/agentstack/context/state_*.py",
+        "tests/unit/test_m4_brief_*.py", "tests/unit/test_m4_context_state_*.py",
+        "tests/integration/test_m4_brief_*.py"
+      ]
+    },
+    "B3": {
+      "branch": "m4/b3-selection", "worktree": "/private/tmp/agentstack-m4-b3",
+      "owned": [
+        "src/agentstack/context/select.py", "src/agentstack/context/select_*.py",
+        "src/agentstack/context/measurement.py", "src/agentstack/context/measure_*.py",
+        "tests/unit/test_m4_select_*.py", "tests/unit/test_m4_measure_*.py",
+        "tests/integration/test_m4_select_*.py", "tests/integration/test_m4_measure_*.py"
+      ]
+    }
+  },
+  "coordinator_reserved": [
+    "src/agentstack/contracts.py", "src/agentstack/_contract*.py",
+    "src/agentstack/_context*.py", "src/agentstack/_measurement*.py",
+    "src/agentstack/context/__init__.py", "src/agentstack/context/runtime*.py",
+    "src/agentstack/workspace/**", "src/agentstack/telemetry/**",
+    "src/agentstack/config.py", "src/agentstack/cli.py", "src/agentstack/commands/**",
+    "src/agentstack/director/**", "src/agentstack/adapters/**", "src/agentstack/llm/**",
+    "src/agentstack/backends/**", "tests/fixtures/**", "tests/conftest.py",
+    "tests/unit/test_m4_contract*.py", "tests/unit/test_m4_ownership*.py",
+    "tests/unit/test_m4_parser_baseline.py", "tests/integration/test_m4_cli*.py",
+    "AGENTS.md", "docs/**", "tasks/**", "data/**", "pyproject.toml", "uv.lock", ".github/**"
+  ]
+}
