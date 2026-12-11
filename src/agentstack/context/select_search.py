@@ -95,9 +95,9 @@ def _run(argv: list[str], cwd: Path, end: float, cap: int) -> tuple[int | None, 
                     break
                 time.sleep(0.005)
         finally:
-            # Also reached on Ctrl-C: never leave the process group running.
-            if proc.poll() is None:
-                _kill_group(proc)
+            # Do not poll again here: a failing/interrupted poll must not bypass cleanup.
+            # A finished leader can also leave descendants in its separate process group.
+            _kill_group(proc)
         # Judged from the final size: the process may have finished between two polls.
         truncated = os.fstat(out.fileno()).st_size > cap
         out.seek(0)

@@ -202,6 +202,44 @@ def test_a_failing_ripgrep_is_not_trusted(tmp_path: Path) -> None:
     assert "failed" in result.warning
 
 
+def test_a_poll_interrupt_cannot_interrupt_group_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rg, pids = sleeper(tmp_path)
+    real = subprocess.Popen
+
+    def polling_process(*args: Any, **kwargs: Any) -> "subprocess.Popen[bytes]":
+        proc = real(*args, **kwargs)
+        original = proc.poll
+
+        def interrupted_poll() -> int | None:
+            if pids.exists():
+                raise KeyboardInterrupt
+            return original()
+
+        monkeypatch.setattr(proc, "poll", interrupted_poll)
+        return proc
+
+    monkeypatch.setattr(select_search.subprocess, "Popen", polling_process)
+    root = tree(tmp_path, {"a.py": "x\n"})
+    with pytest.raises(KeyboardInterrupt):
+        run(root, ["a.py"], ["needle"], rg)
+    assert gone(int(pids.read_text()))
+
+
+def test_finished_leader_does_not_leave_a_background_child(tmp_path: Path) -> None:
+    pids = tmp_path / "pids"
+    rg = fake_rg(
+        tmp_path,
+        "child = subprocess.Popen(['sleep', '30'])\n"
+        f"open({str(pids)!r}, 'w').write(str(child.pid))\n"
+        "sys.exit(1)",
+    )
+    root = tree(tmp_path, {"a.py": "x\n"})
+    assert run(root, ["a.py"], ["needle"], rg).searched
+    assert gone(int(pids.read_text()))
+
+
 def test_unrequested_paths_terms_and_partial_records_are_ignored(tmp_path: Path) -> None:
     output = (
         b"a.py\x001:needle\n/etc/passwd\x001:needle\na.py\x00x:needle\n"
