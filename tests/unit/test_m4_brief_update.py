@@ -5,9 +5,9 @@ import time
 import pytest
 from test_m4_brief_fakes import REPORTED, FakeCounter, FakeLocal, make_pack, make_ref, make_task
 
-from agentstack.context.brief_compress import combine_usage
+from agentstack.context.brief_compress import Compressor, combine_usage
 from agentstack.context.briefs import BriefBuilder
-from agentstack.contracts import BriefDocument, BriefUpdate, TokenUsage
+from agentstack.contracts import BriefDocument, BriefUpdate, TokenEstimate, TokenUsage
 
 LONG_FAILURE = "trace line\n" * 500
 
@@ -200,3 +200,36 @@ def test_combined_usage_sums_and_downgrades_to_the_weakest_method() -> None:
 
 def test_combined_usage_with_any_unknown_is_unknown() -> None:
     assert combine_usage([REPORTED, TokenUsage()]) == TokenUsage()
+
+
+class ByteCounter:
+    """Conservative UTF-8 byte upper bound, independent of character count."""
+
+    def count(self, text: str) -> TokenEstimate:
+        return TokenEstimate(
+            value=len(text.encode("utf-8")), method="byte_upper_bound", identity="bytes"
+        )
+
+
+@pytest.mark.parametrize("text", ["x" * 500, "界" * 1000, "😀" * 2000])
+def test_failure_fallback_obeys_actual_counter_and_keeps_the_tail(text: str) -> None:
+    counter = ByteCounter()
+    compressor = Compressor(None, counter, None)
+    result = compressor.failure(text + "END")
+    assert counter.count(result).value <= 300
+    assert result.endswith("END")
+    assert compressor.usage.method == "no_calls"
+
+
+def test_character_short_but_token_heavy_failure_is_compressed() -> None:
+    local = FakeLocal("bounded summary")
+    compressor = Compressor(local, ByteCounter(), None)
+    assert compressor.failure("界" * 400) == "bounded summary"
+    assert local.calls[0][1] == 300
+
+
+def test_model_down_failure_fallback_is_still_token_bounded() -> None:
+    counter = ByteCounter()
+    compressor = Compressor(FakeLocal(error=ConnectionError("down")), counter, None)
+    assert counter.count(compressor.failure("界" * 500)).value <= 300
+    assert compressor.usage.method == "unknown"

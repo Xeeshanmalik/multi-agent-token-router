@@ -7,7 +7,7 @@ no call means `no_calls`; a failed call means `unknown`, never zero.
 
 import time
 
-from agentstack.contracts import LocalTextService, TokenCounter, TokenUsage
+from agentstack.contracts import ContextBudgetError, LocalTextService, TokenCounter, TokenUsage
 
 FAILURE_CHARS = 1200
 FAILURE_TOKENS = 300
@@ -85,10 +85,22 @@ class Compressor:
 
     def failure(self, text: str) -> str:
         """Bound a failure report: unchanged if small, else summarized or its tail."""
-        if len(text) <= FAILURE_CHARS:
+        if len(text) <= FAILURE_CHARS and self._counter.count(text).value <= FAILURE_TOKENS:
             return text
         summary = self._summarize(text, FAILURE_TOKENS, FAILURE_CHARS)
-        return summary if summary is not None else text[-FAILURE_CHARS:]
+        if summary is not None:
+            return summary
+        tail = text[-FAILURE_CHARS:]
+        if self._counter.count("").value > FAILURE_TOKENS:
+            raise ContextBudgetError("the failure counter cannot represent an empty report")
+        low, high = 0, len(tail)
+        while low < high:
+            keep = (low + high + 1) // 2
+            if self._counter.count(tail[-keep:]).value <= FAILURE_TOKENS:
+                low = keep
+            else:
+                high = keep - 1
+        return tail[-low:] if low else ""
 
     def findings(self, items: list[str]) -> list[str]:
         """Bound oldest-first findings: keep the newest verbatim and condense the rest."""
