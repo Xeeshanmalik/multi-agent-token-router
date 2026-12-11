@@ -3,19 +3,19 @@
 Status: **preparation, not implemented or accepted**. Base is merged M3 `8bcbc27`.
 Work is isolated on `integration/m4-contracts` in `/private/tmp/agentstack-m4-seed`.
 The source checkout and prior B1/B2/B3 worktrees are preserved. No implementation agent has
-been started. Interfaces below are planning boundaries, not yet a published contract freeze.
+been started. Frozen interfaces and complete agent tasks are in `m4-interfaces.md` and
+`tasks/M4-B1.md`, `M4-B2.md`, `M4-B3.md`; implementation waits for the user's go.
 
-## Scope decision pending
+## Scope decision approved
 
-BUILD_PROMPT assigns `stats` to M5, but M4 acceptance requires the five-task token comparison
-to be shown in `stats`. The coordinator has asked whether M4 should implement only that
-comparison view in the existing command, or defer that acceptance item to M5. No new CLI
-flags or telemetry measurement schema will be committed until that choice is answered.
-AGENTS.md requires a question for a costly-to-reverse CLI-scope choice.
+On 2026-12-11 the user approved the minimal token-comparison view in M4's existing `stats`
+command. No new flags/experiment execution. `--web` and full dashboards remain M5. The
+coordinator owns this CLI and metadata-only telemetry implementation after go; preparation
+freezes the models/ports and persistence design without wiring runtime commands or services.
 
 ## Work split and exclusive ownership
 
-| Owner | Proposed exclusive production scope | Test scope |
+| Owner | Exclusive production scope | Test scope |
 |---|---|---|
 | B1 | `context/repomap.py`, `context/map_*.py`, `context/symbols.py`, `context/symbols_*.py`, `context/cache.py`, `context/cache_*.py` | Unit `test_m4_map_*.py`; integration `test_m4_map_*.py` |
 | B2 | `context/briefs.py`, `context/brief_*.py`, `context/state.py`, `context/state_*.py` | Unit `test_m4_brief_*.py`, `test_m4_context_state_*.py`; integration `test_m4_brief_*.py` |
@@ -26,7 +26,7 @@ New worktrees will start from one verified seed. Old M3 branches will not be res
 B1/B2/B3 may only add helpers under their listed prefixes. Existing M3 modules and all
 shared changes remain coordinator-owned. Requests for shared changes precede implementation.
 
-## Interfaces to freeze before implementation
+## Frozen interfaces
 
 Shared records/protocols stay behind `agentstack.contracts`; declarations may be split into
 small acyclic private modules. No agent redefines shared types.
@@ -47,7 +47,7 @@ small acyclic private modules. No agent redefines shared types.
   Missing usage stays unknown. Estimates remain labeled estimates; fake evidence never
   satisfies live acceptance. Records contain hashes/IDs/counts, not prompts or transcripts.
 
-Constructors and exact method signatures will be frozen in the seed before any agent starts.
+Constructors and exact method signatures are frozen in docs/m4-interfaces.md and contracts.py.
 B1 and B2 can build against injected services independently. B3 starts against typed map
 records; real-component tests follow B1 integration. The coordinator combines all three.
 
@@ -83,8 +83,9 @@ records; real-component tests follow B1 integration. The coordinator combines al
 
 ## Coordinator sequence
 
-1. Resolve the existing-stats milestone conflict, freeze typed records/service signatures,
-   add necessary compatible persistence migrations and ownership tests, verify/publish seed.
+1. Publish the verified typed records/service signatures, ownership and agent assignments,
+   then wait for go. Persistence adapters/migrations and CLI wiring are implemented only
+   after go, under the frozen interfaces.
 2. Prepare separate B1/B2/B3 branches/worktrees and complete paste-ready prompts with exact
    interfaces, dependencies and tests. Do not automatically launch new agent sessions.
 3. Integrate returned component work; own Director/runtime/CLI/preamble/privacy/session
@@ -112,3 +113,18 @@ implementations, token savings, or live acceptance.
 The M4 five-task live comparison, M3 live demo and Phase B live checks all remain pending.
 Paid calls, model downloads, image pulls, global installs and persistent service changes
 still require their specific consent. This preparation does not mark any of them passed.
+
+## Frozen-interface handoff verification (2026-12-11)
+
+- Full offline suite: **961 passed in 64.29 seconds**; Ruff format/check passed (158 files)
+  and strict mypy passed (84 source files). `git diff --check` passed.
+- The offline built/isolated installed wheel resolved all public context protocols, retained
+  the four-field worker schema, read legacy task records without context, round-tripped new
+  context references and validated exact brief hashes. Telemetry still reports schema v2.
+- The seed contains shared declarations/invariants, compatibility tests, ownership and gated
+  assignments only. No mapper/selector/brief/comparison service, persistence migration,
+  runtime/stats wiring, agent execution or live acceptance has been implemented/run here.
+- Shared declaration modules remain under 400 lines. Existing M3 signatures remain intact;
+  TaskRecord gains an optional same-task context reference with legacy default None.
+- The final seed commit and clean branch/worktree heads are reported in the handoff. Agent
+  prompts initially permit read-only planning and explicitly wait for GO M4 implementation.
