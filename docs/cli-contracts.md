@@ -170,6 +170,15 @@ this file, not against BUILD_PROMPT §2.
 
 ## Integration pricing
 
+M4 implementation checks (2026-12-11): `agentstack stats --help` retains `--since` and
+`--web/--no-web`, with no experiment-execution flags. Plain `stats --since 7d|24h` reads
+metadata-only comparison observations without creating/migrating a database or constructing
+runtime/model services. `--web` still exits 3 naming M5. Empty/fake-only stores explicitly
+report no live comparison; unknown/incomparable pairs have no aggregate savings claim.
+Git 2.56.1's `--literal-pathspecs` and `add -h` were verified; managed merge stages only
+explicit changed source paths, excluding `.agentstack` even when it is not ignored.
+No force-add, sandbox relaxation or global configuration change is used.
+
 `data/prices.yaml` contains exact model IDs with USD rates per million tokens, checked
 2026-12-09 against primary sources:
 

@@ -105,7 +105,9 @@ class Dispatcher:
         if state.clock.expired():
             self._budget.settle(ticket, None, started=False)
             return CallOutcome("deadline", reason="task deadline reached")
-        result = self._run(state, adapter, ticket, spec, role, readonly, agent)
+        if state.context_flow is not None:
+            state.context_flow.begin_call(agent, role, key[1])
+        result = self._run(state, adapter, ticket, spec, role, readonly, agent, key[1])
         attempt = AttemptRecord(
             task_id=spec.id,
             n=ticket.n,
@@ -115,7 +117,10 @@ class Dispatcher:
             created_at=state.clock.now(),
         )
         state.log_attempt(attempt)
-        state.remember_session(agent, role, result)
+        state.remember_session(agent, role, result, key[1])
+        if state.context_flow is not None:
+            state.context_flow.assert_intact()
+            state.context_flow.observe(result)
         return CallOutcome("dispatched", attempt)
 
     def _run(
@@ -127,6 +132,7 @@ class Dispatcher:
         role: AttemptRole,
         readonly: bool,
         agent: AgentName,
+        tier: int,
     ) -> AgentResult:
         run_spec = TaskSpec(
             id=spec.id,
@@ -136,7 +142,7 @@ class Dispatcher:
             timeout_s=state.clock.remaining(),
         )
         try:
-            result = adapter.run(run_spec, state.cwd, readonly, state.resume_for(agent, role))
+            result = adapter.run(run_spec, state.cwd, readonly, state.resume_for(agent, role, tier))
         except Exception as exc:
             self._budget.settle(ticket, None, started=True)
             state.add_cost(agent, None)

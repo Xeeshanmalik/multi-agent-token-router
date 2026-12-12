@@ -39,6 +39,9 @@ class ContextSessions:
         expected_revision: int | None,
     ) -> TaskContextState:
         """Check the transition, then compare-and-swap. `None` means create-only."""
+        # Frozen records still have mutable lists, and model_copy does not validate
+        # updates. Rebuild every nested record before granting persistence authority.
+        state = TaskContextState.model_validate(state.model_dump())
         check_transition(self.load(state.task_id), state, expected_revision)
         return self._store.save_context(state, expected_revision=expected_revision)
 

@@ -9,6 +9,7 @@ import re
 from collections.abc import Iterable
 
 from agentstack.contracts import LineRange, MapSymbol
+from agentstack.director.routing_secrets import redact
 
 MAX_SYMBOLS = 1000
 MAX_NAME_CHARS = 200
@@ -40,7 +41,9 @@ def line_count(data: bytes) -> int:
 
 def symbol(name: str, kind: str, start: int, end: int) -> MapSymbol:
     """Build a bounded symbol with an inclusive one-based range."""
-    return MapSymbol(name=name[:MAX_NAME_CHARS], kind=kind, lines=LineRange(start=start, end=end))
+    return MapSymbol(
+        name=redact(name)[:MAX_NAME_CHARS], kind=kind, lines=LineRange(start=start, end=end)
+    )
 
 
 def bounded(symbols: Iterable[MapSymbol]) -> tuple[list[MapSymbol], bool]:

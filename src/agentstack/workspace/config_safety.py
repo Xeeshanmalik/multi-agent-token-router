@@ -1,8 +1,8 @@
 """Neutralize Git-configured programs without changing repository or global configuration."""
 
-import subprocess
 from pathlib import Path
 
+from agentstack.workspace.bounded import capture
 from agentstack.workspace.errors import WorkspaceError
 
 SAFE = [
@@ -24,15 +24,14 @@ def driver_overrides(cwd: Path, env: dict[str, str], timeout_s: float) -> list[s
         r"diff\..*\.(command|textconv)|diff\.external)$"
     )
     try:
-        result = subprocess.run(  # noqa: S603 - fixed config query, no shell or value execution
-            ["git", *SAFE, "config", "--null", "--name-only", "--get-regexp", pattern],  # noqa: S607
-            cwd=cwd,
-            env=env,
-            capture_output=True,
-            check=False,
-            timeout=timeout_s,
+        result = capture(
+            ["git", *SAFE, "config", "--null", "--name-only", "--get-regexp", pattern],
+            cwd,
+            env,
+            timeout_s,
+            1 << 20,
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except (OSError, WorkspaceError) as exc:
         raise WorkspaceError("cannot inspect Git driver configuration safely") from exc
     if result.returncode not in (0, 1) or len(result.stdout) > 1 << 20:
         raise WorkspaceError("cannot inspect Git driver configuration safely")

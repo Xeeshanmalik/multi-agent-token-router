@@ -30,7 +30,7 @@ def test_version() -> None:
 
 @pytest.mark.parametrize(
     "argv",
-    [["shell"], ["stats"], ["plan", "an epic"]],
+    [["shell"], ["stats", "--web"], ["plan", "an epic"]],
 )
 def test_unbuilt_command_exits_not_implemented(argv: list[str]) -> None:
     result = runner.invoke(app, argv)

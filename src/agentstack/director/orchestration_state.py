@@ -1,6 +1,9 @@
 """Mutable state of one `Director.run`: the persisted record, sessions and visited choices."""
 
+from __future__ import annotations
+
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from agentstack.contracts import (
     AgentName,
@@ -21,6 +24,9 @@ from agentstack.director.orchestration_fingerprint import _paths as status_paths
 from agentstack.director.orchestration_types import ChoiceKey, Clock
 from agentstack.director.task_notes import TaskNotes, clip_words
 from agentstack.workspace.git import git
+
+if TYPE_CHECKING:
+    from agentstack.director.context_flow import TaskContextFlow
 
 
 class RunState:
@@ -47,6 +53,7 @@ class RunState:
         self.readonly = options.readonly
         self.handle: WorkspaceHandle | None = None
         self.notes: TaskNotes | None = None
+        self.context_flow: TaskContextFlow | None = None
         self.visited: set[ChoiceKey] = set()
         self.next_n = 1
         self.worker_calls = 0
@@ -68,6 +75,14 @@ class RunState:
         """Persist a lifecycle transition."""
         self.update(status=status)
 
+    def fingerprint(self, timeout_s: float) -> str:
+        """Seal source content separately from the exact-byte checked owned brief."""
+        owned: tuple[str, ...] = ()
+        if self.context_flow is not None and self.context_flow.delivered:
+            self.context_flow.assert_intact()
+            owned = (f".agentstack/briefs/{self.task.id}.md",)
+        return tree_fingerprint(self.cwd, timeout_s=timeout_s, owned_artifacts=owned)
+
     def log_attempt(self, attempt: AttemptRecord) -> None:
         """Persist a new attempt, or replace the one with the same number (idempotent)."""
         kept = [a for a in self.record.attempts if a.n != attempt.n]
@@ -81,13 +96,19 @@ class RunState:
         elif agent != "local":
             self.update(has_unknown_cost=True)
 
-    def remember_session(self, agent: AgentName, role: AttemptRole, result: AgentResult) -> None:
+    def remember_session(
+        self, agent: AgentName, role: AttemptRole, result: AgentResult, tier: int = 0
+    ) -> None:
         """Keep a clean call's session for the same provider, role and workspace."""
-        if result.session_id and result.error_kind == "none":
+        if self.context_flow is not None:
+            self.context_flow.remember(agent, role, tier, result)
+        elif result.session_id and result.error_kind == "none":
             self._sessions[(agent, role, self.cwd.resolve())] = result.session_id
 
-    def resume_for(self, agent: AgentName, role: AttemptRole) -> str | None:
+    def resume_for(self, agent: AgentName, role: AttemptRole, tier: int = 0) -> str | None:
         """The session to resume for this provider, role and workspace, if any."""
+        if self.context_flow is not None:
+            return self.context_flow.resume(agent, role, tier)
         return self._sessions.get((agent, role, self.cwd.resolve()))
 
     def routing_context(self) -> RoutingContext:
@@ -144,7 +165,7 @@ class RunState:
         """Record the terminal state (attempts and budgets are already recorded) and return it."""
         if status is TaskStatus.PASSED and self.handle is not None and not self.readonly:
             try:
-                current = tree_fingerprint(self.cwd, timeout_s=self.clock.remaining())
+                current = self.fingerprint(self.clock.remaining())
             except FingerprintError:
                 current = None
             if current is None or current != self.record.verified_fingerprint:

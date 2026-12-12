@@ -5,6 +5,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from agentstack.workspace.bounded import capture
 from agentstack.workspace.config_safety import SAFE as SAFE
 from agentstack.workspace.config_safety import driver_overrides
 from agentstack.workspace.errors import WorkspaceError
@@ -14,7 +15,11 @@ IDENTITY = ["-c", "user.name=agentstack", "-c", "user.email=agentstack@localhost
 
 
 def git(
-    cwd: Path, *args: str, check: bool = True, timeout_s: float = 120.0
+    cwd: Path,
+    *args: str,
+    check: bool = True,
+    timeout_s: float = 120.0,
+    max_output_bytes: int | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run `git <args>` in `cwd`; raise WorkspaceError on failure when `check` is set."""
     env = {k: v for k, v in os.environ.items() if k not in _DROP_ENV}
@@ -28,16 +33,25 @@ def git(
     if args and args[0] == "diff":
         args = ("diff", "--no-ext-diff", "--no-textconv", *args[1:])
     try:
-        done = subprocess.run(  # noqa: S603 - fixed argv, no shell
-            ["git", *SAFE, *overrides, *args],  # noqa: S607
-            cwd=cwd,
-            env=env,
-            capture_output=True,
-            text=True,
-            errors="surrogateescape",
-            check=False,
-            timeout=remaining,
-        )
+        if max_output_bytes is not None:
+            raw = capture(["git", *SAFE, *overrides, *args], cwd, env, remaining, max_output_bytes)
+            done = subprocess.CompletedProcess(
+                raw.args,
+                raw.returncode,
+                raw.stdout.decode("utf-8", errors="surrogateescape"),
+                raw.stderr.decode("utf-8", errors="surrogateescape"),
+            )
+        else:
+            done = subprocess.run(  # noqa: S603 - fixed argv, no shell
+                ["git", *SAFE, *overrides, *args],  # noqa: S607
+                cwd=cwd,
+                env=env,
+                capture_output=True,
+                text=True,
+                errors="surrogateescape",
+                check=False,
+                timeout=remaining,
+            )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise WorkspaceError(f"git {args[0]} failed: {exc}") from exc
     if check and done.returncode != 0:

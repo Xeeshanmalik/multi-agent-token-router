@@ -9,10 +9,18 @@ from pathlib import Path
 from agentstack.adapters._common import redact
 from agentstack.adapters.claude_code import ClaudeCodeAdapter
 from agentstack.adapters.codex import CodexAdapter
+from agentstack.adapters.fake import FakeAdapter
 from agentstack.adapters.google import GoogleAdapter
 from agentstack.config import GLOBAL_DIR, Config
-from agentstack.contracts import Adapter, AgentName, RoutingDecision, RunOptions
+from agentstack.context.briefs import BriefBuilder
+from agentstack.context.repomap import RepositoryMapBuilder
+from agentstack.context.select import ContextSelector
+from agentstack.context.services import ByteTokenCounter, LocalText
+from agentstack.context.state import ContextSessions
+from agentstack.contracts import Adapter, AgentName, ContextRunOptions, RoutingDecision, RunOptions
 from agentstack.director.budget import BudgetGuard
+from agentstack.director.context_flow import TaskContextFlow
+from agentstack.director.orchestration_state import RunState
 from agentstack.director.orchestrator import Director
 from agentstack.director.policy import Router
 from agentstack.director.runtime_local import (
@@ -22,6 +30,7 @@ from agentstack.director.runtime_local import (
     local_services,
 )
 from agentstack.director.verify import CommandVerifier
+from agentstack.telemetry.context_measurements import SqliteContextMeasurementStore
 from agentstack.telemetry.db import SqliteTelemetryStore
 from agentstack.workspace.state import JsonTaskStore, managed_dir
 from agentstack.workspace.worktrees import WorktreeManager
@@ -114,6 +123,7 @@ def build_runtime(
     adapters: Mapping[tuple[AgentName, int], Adapter] | None = None,
     local: LocalServices | None = None,
     db_path: Path | None = None,
+    identities: Mapping[tuple[AgentName, int], tuple[str, str]] | None = None,
 ) -> Runtime:
     """Compose real services, with injected adapters/local services for offline testing.
 
@@ -122,7 +132,7 @@ def build_runtime(
     """
     owned_local = local if adapters is not None else local or local_services(config, repo)
     try:
-        return _compose(repo, config, approve, adapters, owned_local, db_path)
+        return _compose(repo, config, approve, adapters, owned_local, db_path, identities)
     except BaseException:
         if owned_local is not None:
             owned_local.client.close()
@@ -136,6 +146,7 @@ def _compose(
     adapters: Mapping[tuple[AgentName, int], Adapter] | None,
     local: LocalServices | None,
     db_path: Path | None,
+    identities: Mapping[tuple[AgentName, int], tuple[str, str]] | None,
 ) -> Runtime:
     directory = managed_dir(repo)
     runs = directory / "runs"
@@ -158,6 +169,32 @@ def _compose(
         if local is not None:
             available[("local", 0)] = LocalAnswer(local, config, runs)
             available[("local", 1)] = LocalWorker(local, config, runs)
+
+    resolved = dict(identities or {})
+    for key, adapter in available.items():
+        if isinstance(adapter, FakeAdapter):
+            resolved[key] = ("fake-script-v1", "agentstack-fake-v1")
+    counter = ByteTokenCounter()
+    text_service = LocalText(local.client) if local is not None else None
+    mapper = RepositoryMapBuilder(text_service, counter)
+    selector = ContextSelector(mapper, counter)
+    briefs = BriefBuilder(text_service, counter)
+    sessions = ContextSessions(tasks)
+    measurements = SqliteContextMeasurementStore(database)
+
+    def context_factory(state: RunState, options: ContextRunOptions) -> TaskContextFlow:
+        return TaskContextFlow(
+            state,
+            config,
+            mapper=mapper,
+            selector=selector,
+            briefs=briefs,
+            sessions=sessions,
+            measurements=measurements,
+            adapters=available,
+            identities=resolved,
+            options=options,
+        )
 
     def summarize(text: str, max_tokens: int, deadline: float | None) -> str:
         if local is None:
@@ -189,6 +226,7 @@ def _compose(
         summarize=summarize,
         monotonic=time.monotonic,
         now=lambda: datetime.now(UTC),
+        context_factory=context_factory,
     )
     runtime = Runtime(director, config, approve, local)
     return runtime

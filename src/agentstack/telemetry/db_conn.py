@@ -1,7 +1,7 @@
 """Lazy SQLite access shared by telemetry and budgets.
 
-Nothing touches the filesystem until first use. Reads open an existing file read-only and never
-migrate; writes apply the coordinator-owned `migrate_telemetry` once per instance. Each
+Nothing touches the filesystem until first use. Reads use a private transient DB/WAL snapshot
+and never create durable files or migrate the source; writes apply `migrate_telemetry`. Each
 operation uses its own short-lived connection, so independent clients (threads or processes)
 coordinate only through SQLite locks.
 """
@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from agentstack.telemetry.migrations import migrate_telemetry
+from agentstack.telemetry.read_snapshot import readonly_snapshot
 
 BUSY_TIMEOUT_S = 15.0
 
@@ -30,16 +31,12 @@ class Database:
 
     @contextmanager
     def read(self) -> Iterator[sqlite3.Connection | None]:
-        """Yield a read-only connection, or None if the database file does not exist."""
+        """Yield a nonwriting source snapshot, or None if the database file does not exist."""
         if not self.path.is_file():
             yield None
             return
-        conn = self._connect(f"{self.path.resolve().as_uri()}?mode=ro", uri_mode=True)
-        try:
-            conn.execute("PRAGMA query_only=ON")
+        with readonly_snapshot(self.path) as conn:
             yield conn
-        finally:
-            conn.close()
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:

@@ -13,7 +13,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from agentstack.contracts import TaskRecord
+from agentstack.contracts import ContextConflictError, TaskContextState, TaskRecord
 from agentstack.workspace.errors import StateError, WorkspaceError, validate_task_id
 from agentstack.workspace.locking import FileLock
 
@@ -72,8 +72,55 @@ class JsonTaskStore:
         directory.mkdir(parents=True, exist_ok=True)
         with FileLock(lock_file, self._lock_timeout_s):
             tasks = self._read(state_file)
+            if record.id in tasks:
+                current = self._load(tasks[record.id])
+                # Context has its own CAS authority. Ordinary lifecycle updates never
+                # overwrite an independently adopted brief or session binding.
+                record = record.model_copy(update={"context": current.context})
+            elif record.context is not None:
+                raise ContextConflictError("create task first, then adopt context through CAS")
             tasks[record.id] = json.loads(record.model_dump_json())
             self._write(directory, state_file, tasks)
+
+    def get_context(self, task_id: str) -> TaskContextState | None:
+        """Read the optional context without creating state; missing tasks raise KeyError."""
+        return self.get(task_id).context
+
+    def save_context(
+        self, state: TaskContextState, *, expected_revision: int | None
+    ) -> TaskContextState:
+        """Adopt one context revision under the existing task lock, preserving task fields."""
+        state = TaskContextState.model_validate_json(state.model_dump_json())
+        validate_task_id(state.task_id)
+        directory, state_file, lock_file = self._paths()
+        directory.mkdir(parents=True, exist_ok=True)
+        with FileLock(lock_file, self._lock_timeout_s):
+            tasks = self._read(state_file)
+            if state.task_id not in tasks:
+                raise KeyError(state.task_id)
+            record = self._load(tasks[state.task_id])
+            old = record.context
+            if old is None:
+                if expected_revision is not None or state.revision != 0:
+                    raise ContextConflictError("context creation requires revision zero")
+            elif expected_revision != old.revision or state.revision != old.revision:
+                raise ContextConflictError("stale context revision")
+            if old is not None and old.privacy_locked and not state.privacy_locked:
+                raise ContextConflictError("privacy lock cannot be cleared")
+            before = old.brief if old is not None else None
+            after = state.brief
+            if before is None:
+                if after is not None and after.revision != 1:
+                    raise ContextConflictError("first brief adoption must be revision one")
+            elif after is None or not (
+                (after == before) or (after.revision == before.revision + 1)
+            ):
+                raise ContextConflictError("brief revision cannot be cleared, replaced or skipped")
+            saved = state.model_copy(update={"revision": (old.revision if old else 0) + 1})
+            updated = record.model_copy(update={"context": saved})
+            tasks[state.task_id] = json.loads(updated.model_dump_json())
+            self._write(directory, state_file, tasks)
+            return saved
 
     def get(self, task_id: str) -> TaskRecord:
         """Return one task; raises KeyError if unknown (the id is validated, never a path)."""

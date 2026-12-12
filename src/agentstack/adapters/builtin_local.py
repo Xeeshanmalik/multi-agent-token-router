@@ -334,7 +334,7 @@ class BuiltinLocalAdapter:
             {"role": "system", "content": _PROTOCOL},
             {"role": "user", "content": common.build_prompt(task)},
         ]
-        tokens = [0, 0]
+        tokens: list[int | None] = [0, 0]
         error: ErrorKind = "none"
         note = ""
         final: dict[str, Any] | None = None
@@ -351,13 +351,20 @@ class BuiltinLocalAdapter:
                     deadline=deadline,
                 )
             except LocalClientError as exc:
+                tokens = [None, None]
                 note = str(exc)
                 timed_out = isinstance(exc, DeadlineExceededError) or "timed out" in note
                 error = "timeout" if timed_out else common.classify_error(1, note)
                 break
-            if reply.usage is not None:
-                tokens[0] += reply.usage.prompt_tokens
-                tokens[1] += reply.usage.completion_tokens
+            for index, field in enumerate(("prompt_tokens", "completion_tokens")):
+                if (
+                    not reply.usage_complete
+                    or reply.usage is None
+                    or field not in reply.usage.model_fields_set
+                ):
+                    tokens[index] = None
+                elif tokens[index] is not None:
+                    tokens[index] = int(tokens[index] or 0) + int(getattr(reply.usage, field))
             messages.append({"role": "assistant", "content": reply.text})
             try:
                 action = action_cls.model_validate_json(reply.text)

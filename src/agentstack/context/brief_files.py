@@ -13,6 +13,7 @@ from pathlib import Path
 
 from agentstack.contracts import RenderedBrief
 from agentstack.workspace.errors import WorkspaceError, validate_task_id
+from agentstack.workspace.path_io import open_directory
 
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
@@ -73,7 +74,7 @@ def write_revision(project_dir: Path, task_id: str, revision: int, brief: Render
     root = project_dir.resolve()
     name = f"r{revision}-{brief.content_sha256}.md"
     data = brief.text.encode("utf-8")
-    opened = [os.open(root, _DIR_FLAGS)]
+    opened = [open_directory(root)]
     try:
         for part in (".agentstack", "briefs", task_id):
             opened.append(_open_child(opened[-1], part))

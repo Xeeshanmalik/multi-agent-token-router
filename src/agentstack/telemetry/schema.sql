@@ -3,7 +3,7 @@
 -- PRAGMA foreign_keys=ON. Bump user_version together with contracts.TELEMETRY_SCHEMA_VERSION.
 -- Task text is never stored here unless telemetry.store_text is true (only text_hash is).
 
-PRAGMA user_version = 2;
+PRAGMA user_version = 3;
 
 CREATE TABLE IF NOT EXISTS tasks (
     id              TEXT PRIMARY KEY,
@@ -96,3 +96,17 @@ CREATE TABLE IF NOT EXISTS budget_reservations (
 );
 
 CREATE INDEX IF NOT EXISTS idx_reservations_window ON budget_reservations(day, hour, agent, status);
+
+-- M4 metadata-only context observations. Distinct duplicate samples remain visible.
+CREATE TABLE IF NOT EXISTS context_measurements (
+    task_id TEXT PRIMARY KEY REFERENCES tasks(id),
+    experiment_id TEXT NOT NULL,
+    sample_id TEXT NOT NULL,
+    mode TEXT NOT NULL CHECK (mode IN ('baseline', 'brief')),
+    evidence TEXT NOT NULL CHECK (evidence IN ('fake', 'live', 'unverified')),
+    created_at TEXT NOT NULL,
+    payload_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS context_measurements_pair ON context_measurements
+    (experiment_id, evidence, sample_id, mode);
+CREATE INDEX IF NOT EXISTS context_measurements_time ON context_measurements (created_at);

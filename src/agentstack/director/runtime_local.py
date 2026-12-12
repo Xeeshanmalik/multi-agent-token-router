@@ -12,6 +12,7 @@ from agentstack.adapters.qwen_local import QwenLocalAdapter
 from agentstack.backends.factory import build_backend
 from agentstack.config import Config
 from agentstack.contracts import AgentResult, TaskSpec, worker_result_json_schema
+from agentstack.director.context_artifacts import read_brief
 from agentstack.hardware import detect
 from agentstack.llm.local_client import FifoGate, LocalClient, LocalClientError, resolve_concurrency
 from agentstack.models import RegistryError, load_registry, select_plan
@@ -101,6 +102,9 @@ class LocalAnswer:
     def run(self, task: TaskSpec, cwd: Path, readonly: bool, resume: str | None) -> AgentResult:
         """Answer the task through the same local client; preserve usage and raw evidence."""
         started = time.monotonic()
+        text = task.text
+        if task.brief_path is not None:
+            text += "\n\n" + read_brief(task.brief_path).decode("utf-8")
         result = self._services.client.chat(
             [
                 {
@@ -108,7 +112,7 @@ class LocalAnswer:
                     "content": "Answer without tools. Return the required JSON. "
                     "Use status done, summary <=150 words, empty files_changed/followups.",
                 },
-                {"role": "user", "content": task.text},
+                {"role": "user", "content": text},
             ],
             effort=self._effort,
             schema=worker_result_json_schema(),
@@ -117,7 +121,7 @@ class LocalAnswer:
         )
         proc = common.ProcessOutput(0, result.text, "", time.monotonic() - started)
         raw = results.save_run(self._runs, task.id, ["local-answer"], proc)
-        usage = result.usage
+        usage = result.usage if result.usage_complete else None
         return results.build_result(
             proc=proc,
             parsed=results.parse_worker_result(result.text),
@@ -126,7 +130,11 @@ class LocalAnswer:
             cwd=cwd,
             raw_path=raw,
             session_id=None,
-            tokens_in=usage.prompt_tokens if usage else None,
-            tokens_out=usage.completion_tokens if usage else None,
+            tokens_in=usage.prompt_tokens
+            if usage and "prompt_tokens" in usage.model_fields_set
+            else None,
+            tokens_out=usage.completion_tokens
+            if usage and "completion_tokens" in usage.model_fields_set
+            else None,
             cost_usd=0.0,
         )

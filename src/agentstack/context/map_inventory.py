@@ -16,11 +16,13 @@ from pathlib import Path, PurePosixPath
 from agentstack.context.map_errors import RepositoryMapError
 from agentstack.workspace.errors import WorkspaceError
 from agentstack.workspace.git import git
+from agentstack.workspace.path_io import DIRECTORY_FLAGS, open_directory
 
 MANAGED_PREFIX = ".agentstack/"
 DEFAULT_GIT_TIMEOUT_S = 120.0
 _COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 BINARY_SNIFF_BYTES = 8192
+MAX_GIT_OUTPUT_BYTES = 8 << 20
 
 
 @dataclass(frozen=True)
@@ -49,7 +51,13 @@ def _git(root: Path, deadline: float | None, *args: str) -> str:
     if budget <= 0:
         raise RepositoryMapError("deadline reached before Git inventory")
     try:
-        return git(root, "--no-optional-locks", *args, timeout_s=budget).stdout
+        return git(
+            root,
+            "--no-optional-locks",
+            *args,
+            timeout_s=budget,
+            max_output_bytes=MAX_GIT_OUTPUT_BYTES,
+        ).stdout
     except WorkspaceError as exc:
         raise RepositoryMapError(f"Git inventory failed safely: {exc}") from exc
 
@@ -145,33 +153,42 @@ def _symlink_reason(root: Path, full: Path) -> str:
 
 def read_file(root: Path, rel: str, max_bytes: int) -> FileRead | None:
     """Read `rel` safely within `max_bytes`; None if it no longer exists (deleted)."""
+    if not canonical(rel):
+        return FileRead(rel, None, "path is not canonical")
     problem = _ancestor_problem(root, rel)
     if problem is not None:
         return FileRead(rel, None, problem)
-    full = root / rel
+    directories: list[int] = []
     try:
-        info = os.lstat(full)
+        directories.append(open_directory(root))
+        parts = PurePosixPath(rel).parts
+        for part in parts[:-1]:
+            directories.append(os.open(part, DIRECTORY_FLAGS, dir_fd=directories[-1]))
+        info = os.stat(parts[-1], dir_fd=directories[-1], follow_symlinks=False)
+        if stat.S_ISLNK(info.st_mode):
+            return FileRead(rel, None, _symlink_reason(root, root / rel))
+        if stat.S_ISDIR(info.st_mode):
+            return FileRead(rel, None, "directory or submodule")
+        if not stat.S_ISREG(info.st_mode):
+            return FileRead(rel, None, "not a regular file")
+        if info.st_size > max_bytes:
+            return FileRead(rel, None, "file exceeds the per-file byte limit")
+        fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directories[-1])
+        with os.fdopen(fd, "rb") as handle:
+            opened = os.fstat(handle.fileno())
+            if not stat.S_ISREG(opened.st_mode) or (opened.st_dev, opened.st_ino) != (
+                info.st_dev,
+                info.st_ino,
+            ):
+                return FileRead(rel, None, "file changed while being inspected")
+            data = handle.read(max_bytes + 1)
     except FileNotFoundError:
         return None
     except OSError:
-        return FileRead(rel, None, "file cannot be inspected")
-    if stat.S_ISLNK(info.st_mode):
-        return FileRead(rel, None, _symlink_reason(root, full))
-    if stat.S_ISDIR(info.st_mode):
-        return FileRead(rel, None, "directory or submodule")
-    if not stat.S_ISREG(info.st_mode):
-        return FileRead(rel, None, "not a regular file")
-    if info.st_size > max_bytes:
-        return FileRead(rel, None, "file exceeds the per-file byte limit")
-    try:
-        fd = os.open(full, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except OSError:
         return FileRead(rel, None, "file cannot be opened safely")
-    with os.fdopen(fd, "rb") as handle:
-        opened = os.fstat(handle.fileno())
-        if not stat.S_ISREG(opened.st_mode) or opened.st_ino != info.st_ino:
-            return FileRead(rel, None, "file changed while being inspected")
-        data = handle.read(max_bytes + 1)
+    finally:
+        for directory in reversed(directories):
+            os.close(directory)
     if len(data) > max_bytes:
         return FileRead(rel, None, "file exceeds the per-file byte limit")
     return FileRead(rel, data, None)

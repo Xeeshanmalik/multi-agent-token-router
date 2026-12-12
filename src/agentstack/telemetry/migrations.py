@@ -23,7 +23,7 @@ def _statements(script: str) -> Iterator[str]:
 
 
 def migrate_telemetry(connection: sqlite3.Connection) -> None:
-    """Initialize v2 or migrate v1 atomically, preserving rows and rejecting future versions.
+    """Initialize or migrate supported versions atomically, preserving all existing rows.
 
     Call on a connection without a caller-owned transaction. The version is checked under
     BEGIN IMMEDIATE so simultaneous openers cannot both apply the same ALTER statements.
@@ -42,16 +42,23 @@ def migrate_telemetry(connection: sqlite3.Connection) -> None:
             for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
         }
         if version == 0 and not tables:
-            script = telemetry_schema_sql()
-        elif version == 1:
-            script = files("agentstack.telemetry").joinpath("migration_002.sql").read_text()
-        elif version == TELEMETRY_SCHEMA_VERSION and "budget_reservations" in tables:
+            scripts = [telemetry_schema_sql()]
+        elif version in (1, 2) and "tasks" in tables:
+            scripts = [
+                files("agentstack.telemetry").joinpath(f"migration_{n:03d}.sql").read_text()
+                for n in range(version + 1, TELEMETRY_SCHEMA_VERSION + 1)
+            ]
+        elif version == TELEMETRY_SCHEMA_VERSION and {
+            "budget_reservations",
+            "context_measurements",
+        }.issubset(tables):
             connection.commit()
             return
         else:
             raise MigrationError(f"unsupported or inconsistent telemetry schema version {version}")
-        for statement in _statements(script):
-            connection.execute(statement)
+        for script in scripts:
+            for statement in _statements(script):
+                connection.execute(statement)
         connection.commit()
     except BaseException:
         connection.rollback()

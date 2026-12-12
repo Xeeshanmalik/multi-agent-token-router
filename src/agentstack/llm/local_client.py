@@ -107,6 +107,7 @@ class ChatResult(BaseModel):
     duration_s: float
     finish_reason: str | None = None
     reasoning_chars: int = 0
+    usage_complete: bool = True
 
 
 def resolve_concurrency(setting: Literal["auto"] | int, total_ram_gb: float) -> int:
@@ -250,7 +251,8 @@ class LocalClient:
             _guard(cancel, deadline)
             started = _now()
             try:
-                return self._stream_once(body, on_delta, cancel, started, deadline, control)
+                result = self._stream_once(body, on_delta, cancel, started, deadline, control)
+                return result.model_copy(update={"usage_complete": attempt == 0})
             except _RetryableError as exc:
                 if attempt == self._retries:
                     raise LocalClientError(f"local model unavailable: {exc}") from exc

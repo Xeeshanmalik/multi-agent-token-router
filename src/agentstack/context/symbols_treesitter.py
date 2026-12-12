@@ -61,6 +61,8 @@ def _lines(node: tree_sitter.Node) -> tuple[int, int]:
 def _text(node: tree_sitter.Node | None) -> str | None:
     if node is None or node.text is None:
         return None
+    if node.type == "computed_property_name":
+        return "[computed]"  # an arbitrary expression may contain entire function bodies
     return node.text.decode("utf-8", errors="replace")
 
 
