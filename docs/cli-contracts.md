@@ -170,6 +170,18 @@ this file, not against BUILD_PROMPT §2.
 
 ## Integration pricing
 
+M5 protocol/config checks (2026-12-12): installed Claude Code 2.1.346 reports `claude mcp`
+management commands via `--help`. No server/task was started and no user configuration was
+changed. Project MCP config uses the actual `mcpServers.director` stdio envelope, preserving
+other servers, per the [Claude Code MCP reference](https://code.claude.com/docs/en/mcp).
+The stdio implementation follows the official
+[transport](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports),
+[lifecycle](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle),
+[tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) and
+[elicitation](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation)
+contracts. Runtime approval is separate from untrusted tool arguments; clients without
+negotiated form support cannot implicitly authorize paid calls or verification commands.
+
 M4 implementation checks (2026-12-11): `agentstack stats --help` retains `--since` and
 `--web/--no-web`, with no experiment-execution flags. Plain `stats --since 7d|24h` reads
 metadata-only comparison observations without creating/migrating a database or constructing
