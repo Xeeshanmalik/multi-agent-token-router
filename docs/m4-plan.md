@@ -1,7 +1,8 @@
 # M4 implementation and acceptance record
 
-Status: **implementation integrated; offline verification passed; independent review and live
-acceptance pending**. Base is merged M3 `8bcbc27`, frozen seed `680d1ed`.
+Status: **implementation integrated; offline verification and independent review cleared;
+live acceptance pending**. Final evidence: [m4-integration.md](m4-integration.md).
+Base is merged M3 `8bcbc27`, frozen seed `680d1ed`.
 Work is isolated on `integration/m4` in `/private/tmp/agentstack-m4-integration`.
 The source checkout and prior worktrees are preserved. The user authorized implementation
 with "go" after the three assignments. Frozen interfaces and tasks remain in

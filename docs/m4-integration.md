@@ -1,7 +1,7 @@
 # M4 integration and verification
 
-Status: implementation integrated; combined offline verification passed; independent review
-pending. **Live acceptance remains pending.** This record does not establish measured
+Recorded 2026-12-12. Status: implementation integrated; combined offline verification passed;
+**independent review cleared; live acceptance remains pending.** This record does not establish measured
 live token savings or complete M4 milestone acceptance.
 
 ## Integrated behavior
@@ -69,7 +69,7 @@ privacy/artifact delivery, CLI, combined tests, packaging and review fixes.
   inventory parent replacement, missing terminal-failure brief adoption, and measurement
   base changing after worker commits. Cache/inventory/storage/delivery now anchor directory
   descriptors; final failures adopt bounded findings; measurements pin the starting base.
-  Each finding has a regression. Focused exact-source re-review is pending.
+  Each finding has a regression. Focused exact-source re-review cleared the final source below.
 - Re-review also covered source HEAD advancing before workspace creation. Measurements
   prefer the actual workspace base; the captured source base applies only without a
   workspace. Worker commits still cannot change that recorded starting base. Different
@@ -82,7 +82,11 @@ Ruff format/check passed (217 files), strict mypy passed (116 source files), and
 git diff --check passed. Existing project-local
 locked tools were used with PYTHONPATH=src, without dependency changes. Fake-loopback tests
 ran with OS permission to bind localhost; production sandbox settings were unchanged.
-The exact source review SHA and review result will be recorded after independent review.
+Independent read-only review cleared exact source **fcdcfd0d93914830204a1eb2381e2f1ca335ee9e**:
+no remaining actionable findings in the reviewed M4 changes. All six focused regressions
+passed; the reviewer confirmed the four earlier fixes and actual-workspace-base precedence.
+HEAD and worktree were unchanged. The reviewer did not rerun the full suite or wheel checks;
+those are the coordinator's separate verification evidence above.
 Installed-wheel smoke has passed outside the source repository: public protocol annotations,
 legacy worker schema, schema-v3 SQL asset, native TS parser, real fake-adapter task lifecycle,
 brief adoption/delivery, source-only merge and read-only fake-labeled stats.
@@ -91,7 +95,10 @@ Upstream main `56456a8` merged the original B1/B2 and seed through PRs 19–21. 
 reconciled that ancestry in `a1693a0`, preserving the already-tested `2ec6b61` tree exactly
 (`4608f37997ae041ab24385efd3803db3e394a55d`). The four subsequent review corrections are
 verified by the final suite above. PR 22 already exists for integration/m4 and will be
-updated with this completed runtime/stats scope after review.
+updated with the completed runtime/stats scope. CI run links and final statuses are recorded
+in [PR 22](https://github.com/Xeeshanmalik/multi-agent-token-router/pull/22). Ubuntu and macOS
+passed on 95e85d5 before the final base-precedence correction; that older run is not claimed
+as evidence for a newer revision. The final documentation closeout changes no source/tests.
 
 Five synthetic same-task pairs exercise the complete lifecycle and exact arithmetic. They
 are fake evidence, not live savings or milestone acceptance.
