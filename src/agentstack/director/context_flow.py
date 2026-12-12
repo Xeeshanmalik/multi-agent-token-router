@@ -310,8 +310,10 @@ class TaskContextFlow:
             isinstance(self.adapters.get((entry.agent, entry.tier)), FakeAdapter)
             for entry in self.executions
         )
-        base = self.base_commit or (
-            state.handle.base_commit if state.handle else state.context.base_commit
+        base = (
+            state.handle.base_commit
+            if state.handle
+            else self.base_commit or state.context.base_commit
         )
         if base is None:
             base = git(state.context.repo_root, "rev-parse", "HEAD", timeout_s=5).stdout.strip()

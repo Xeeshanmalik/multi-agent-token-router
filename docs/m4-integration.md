@@ -70,10 +70,14 @@ privacy/artifact delivery, CLI, combined tests, packaging and review fixes.
   base changing after worker commits. Cache/inventory/storage/delivery now anchor directory
   descriptors; final failures adopt bounded findings; measurements pin the starting base.
   Each finding has a regression. Focused exact-source re-review is pending.
+- Re-review also covered source HEAD advancing before workspace creation. Measurements
+  prefer the actual workspace base; the captured source base applies only without a
+  workspace. Worker commits still cannot change that recorded starting base. Different
+  actual bases are reported as incomparable, with both timing cases covered by regressions.
 
 ## Verification
 
-Final combined offline suite after review corrections: **1348 passed in 95.78 seconds**.
+Final combined offline suite after review corrections: **1349 passed in 97.69 seconds**.
 Ruff format/check passed (217 files), strict mypy passed (116 source files), and
 git diff --check passed. Existing project-local
 locked tools were used with PYTHONPATH=src, without dependency changes. Fake-loopback tests

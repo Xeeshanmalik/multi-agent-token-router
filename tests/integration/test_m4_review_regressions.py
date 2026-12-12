@@ -23,6 +23,7 @@ from agentstack.contracts import (
     RunOptions,
     TaskSpec,
     TaskStatus,
+    WorkspaceHandle,
 )
 from agentstack.director.context_artifacts import deliver
 from agentstack.director.runtime import build_runtime
@@ -306,3 +307,50 @@ def test_worker_commit_does_not_change_measurement_starting_base(tmp_path: Path)
     )
     assert {row.base_commit for row in observations} == {starting}
     assert TokenComparator().compare(observations)[0].complete is True
+
+
+def test_source_advance_before_workspace_creation_uses_actual_workspace_base(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = init_repo(tmp_path / "repo")
+    db = tmp_path / "db"
+    for mode in ("baseline", "brief"):
+        adapter = FakeAdapter(runs_dir=tmp_path / "runs")
+        runtime = build_runtime(
+            repo, Config(), lambda a, c: True, adapters={("local", 1): adapter}, db_path=db
+        )
+        original = runtime.director._workspaces.prepare
+        if mode == "brief":
+
+            def advance(
+                root: Path,
+                task_id: str,
+                readonly: bool,
+                prepare: Callable[[Path, str, bool], WorkspaceHandle] = original,
+            ) -> WorkspaceHandle:
+                (root / "README.md").write_text("new starting source")
+                git(root, "add", "README.md")
+                git(root, "commit", "-qm", "advance")
+                return prepare(root, task_id, readonly)
+
+            monkeypatch.setattr(runtime.director._workspaces, "prepare", advance)
+        try:
+            record = runtime.director.run(
+                TaskSpec(id=mode, text="review README.md"),
+                RoutingContext(repo_root=repo),
+                RunOptions(readonly=True, forced_agent="local"),
+                context_options=ContextRunOptions(
+                    mode=mode, experiment_id="moving", sample_id="one"
+                ),
+            )
+            assert record.status is TaskStatus.PASSED
+            assert record.workspace is not None
+        finally:
+            runtime.close()
+    observations = SqliteContextMeasurementStore(db).list(
+        since=datetime.now(UTC) - timedelta(days=1)
+    )
+    assert len({row.base_commit for row in observations}) == 2
+    report = TokenComparator().compare(observations)[0]
+    assert report.pairs[0].status == "provenance_mismatch"
+    assert report.saved_tokens is None
