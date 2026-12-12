@@ -135,8 +135,13 @@ def stats(
     since: Annotated[str, typer.Option(help="Window, e.g. 7d or 24h.")] = "7d",
     web: Annotated[bool, typer.Option(help="Serve a dashboard on 127.0.0.1.")] = False,
 ) -> None:
-    """Spend, tokens, local share, escalation rate and cost avoided."""
-    _not_yet("stats", "M5")
+    """Compare recorded baseline/brief tokens; general dashboards arrive in M5."""
+    if web:
+        _not_yet("stats --web", "M5")
+    from agentstack.commands.stats import show
+    from agentstack.director.runtime import telemetry_path
+
+    show(since, telemetry_path())
 
 
 @app.command("eval")

@@ -1,6 +1,8 @@
 """The Director: plan a route without side effects, or run a task through its lifecycle."""
 
+import contextlib
 import hashlib
+import sys
 from collections.abc import Callable, Mapping
 from datetime import datetime
 
@@ -9,6 +11,7 @@ from agentstack.contracts import (
     Adapter,
     AgentName,
     BudgetService,
+    ContextRunOptions,
     RouteHint,
     RouteUnavailableError,
     RoutingContext,
@@ -23,6 +26,7 @@ from agentstack.contracts import (
     Verifier,
     WorkspaceManager,
 )
+from agentstack.director.context_flow import TaskContextFlow
 from agentstack.director.dispatcher import Dispatcher
 from agentstack.director.orchestration_eligibility import Eligibility, Verdict
 from agentstack.director.orchestration_ladder import Ladder
@@ -59,6 +63,7 @@ class Director:
         summarize: Callable[[str, int, float | None], str],
         monotonic: Callable[[], float],
         now: Callable[[], datetime],
+        context_factory: Callable[[RunState, ContextRunOptions], TaskContextFlow] | None = None,
     ) -> None:
         self._config = config
         self._router = router
@@ -72,6 +77,7 @@ class Director:
         self._summarize = summarize
         self._monotonic = monotonic
         self._now = now
+        self._context_factory = context_factory
 
     def plan(self, task: TaskSpec, context: RoutingContext, options: RunOptions) -> RoutingDecision:
         """Return the routing decision with no worktree, reservation, note, state or telemetry."""
@@ -85,7 +91,14 @@ class Director:
         )
         return decision
 
-    def run(self, task: TaskSpec, context: RoutingContext, options: RunOptions) -> TaskRecord:
+    def run(
+        self,
+        task: TaskSpec,
+        context: RoutingContext,
+        options: RunOptions,
+        *,
+        context_options: ContextRunOptions | None = None,
+    ) -> TaskRecord:
         """Run `task` to a terminal state and return its persisted record.
 
         A cancellation (KeyboardInterrupt) is persisted as a stopped task and re-raised.
@@ -114,6 +127,10 @@ class Director:
             tasks=self._tasks,
             telemetry=self._telemetry,
         )
+        if self._context_factory is not None:
+            state.context_flow = self._context_factory(
+                state, context_options or ContextRunOptions()
+            )
         self._tasks.put(record)
         self._telemetry.begin(task, record)
         try:
@@ -124,6 +141,15 @@ class Director:
         except Exception as exc:
             state.finish(TaskStatus.FAILED, f"internal_error: {type(exc).__name__}")
             raise
+        finally:
+            if state.context_flow is not None:
+                if sys.exception() is not None:
+                    # A secondary telemetry failure must not replace cancellation or
+                    # the original execution failure. Normal completion surfaces errors.
+                    with contextlib.suppress(Exception):
+                        state.context_flow.record()
+                else:
+                    state.context_flow.record()
 
     def record_fanout(
         self,
@@ -173,6 +199,8 @@ class Director:
     def _execute(self, state: RunState) -> TaskRecord:
         if state.clock.expired():
             return state.finish(TaskStatus.FAILED, "deadline_exceeded: task deadline reached")
+        if state.context_flow is not None:
+            state.context_flow.initialize()
         eligibility = self._eligibility(state.clock)
         state.set_status(TaskStatus.ROUTING)
         try:

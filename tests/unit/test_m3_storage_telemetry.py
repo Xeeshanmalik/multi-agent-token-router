@@ -71,7 +71,7 @@ def test_uses_wal_foreign_keys_and_schema_v2(tmp_path: Path) -> None:
     _store(tmp_path).begin(make_task(), make_record())
     conn = _db(tmp_path)
     assert conn.execute("PRAGMA journal_mode").fetchone() == ("wal",)
-    assert conn.execute("PRAGMA user_version").fetchone() == (2,)
+    assert conn.execute("PRAGMA user_version").fetchone() == (3,)
     conn.execute("PRAGMA foreign_keys=ON")
     orphan = (
         "INSERT INTO attempts (task_id,n,agent,tier,readonly,duration_s,ok)"

@@ -178,6 +178,7 @@ def test_telemetry_schema_creates_tables() -> None:
         "bandit",
         "budget_ledger",
         "budget_reservations",
+        "context_measurements",
     }
 
 

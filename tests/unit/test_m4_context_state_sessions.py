@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from test_m4_brief_fakes import make_pack
 
 from agentstack.context.state import ContextSessions
 from agentstack.contracts import (
@@ -121,6 +122,31 @@ def test_create_only_save_refuses_existing_context() -> None:
     adopted(store)
     with pytest.raises(ContextConflictError):
         ContextSessions(store).save(TaskContextState(task_id="t1"), expected_revision=None)
+
+
+@pytest.mark.parametrize("field", ["brief", "selection", "sessions"])
+def test_save_revalidates_cross_task_model_copy_updates(field: str) -> None:
+    store = FakeStore("t1")
+    changes: dict[str, object] = {
+        "brief": brief(task_id="t2"),
+        "selection": make_pack("t2"),
+        "sessions": [binding(who=identity(task_id="t2"))],
+    }
+    invalid = TaskContextState(task_id="t1").model_copy(update={field: changes[field]})
+    with pytest.raises(ValueError, match="same task"):
+        ContextSessions(store).save(invalid, expected_revision=None)
+    assert store.rows["t1"] is None
+    assert store.saves == 0
+
+
+def test_save_revalidates_a_mutated_session_list() -> None:
+    store = FakeStore("t1")
+    state = TaskContextState(task_id="t1")
+    state.sessions.append(binding(who=identity(task_id="t2")))
+    with pytest.raises(ValueError, match="same task"):
+        ContextSessions(store).save(state, expected_revision=None)
+    assert store.rows["t1"] is None
+    assert store.saves == 0
 
 
 def test_stale_save_fails_and_preserves_the_winner() -> None:

@@ -21,7 +21,7 @@ from agentstack.contracts import (
 from agentstack.director.dispatcher import Dispatcher
 from agentstack.director.orchestration_choices import escalate, first_choice, lateral
 from agentstack.director.orchestration_eligibility import Eligibility, Verdict
-from agentstack.director.orchestration_fingerprint import FingerprintError, tree_fingerprint
+from agentstack.director.orchestration_fingerprint import FingerprintError
 from agentstack.director.orchestration_state import RunState
 from agentstack.director.orchestration_types import PROVIDER_ERRORS, ChoiceKey, Key
 from agentstack.director.review import Reviewer
@@ -83,6 +83,8 @@ class Ladder:
     def guard_spec(self, state: RunState, text: str) -> TaskSpec:
         """What the privacy guard must scan: the prompt plus the notes the provider will read."""
         notes = state.notes.render() if state.notes and state.notes.has_failure else ""
+        if state.context_flow is not None:
+            text = state.context_flow.guard_text(text)
         return TaskSpec(
             id=state.task.id,
             text=f"{text}\n{notes}".strip(),
@@ -193,6 +195,8 @@ class Ladder:
         return None
 
     def _worker_spec(self, state: RunState) -> TaskSpec | Step:
+        if state.context_flow is not None:
+            return state.context_flow.spec(state.task.text)
         text, brief = state.task.text, None
         if state.notes is not None and state.notes.has_failure:
             try:
@@ -223,6 +227,12 @@ class Ladder:
         spec = self._worker_spec(state)
         if isinstance(spec, Step):
             return spec, None
+        if state.context_flow is not None:
+            verdict = self._eligibility.check(
+                self.guard_spec(state, spec.text), state.routing_context(), state.options, state.cap
+            )
+            if key[0] not in verdict.allowed:
+                return Step("refused", verdict.stop_reason()), None
         state.set_status(TaskStatus.RUNNING)
         outcome = self._dispatcher.call(
             state,
@@ -260,6 +270,8 @@ class Ladder:
         if not complete:
             status = result.worker_status or "no status"
             reason = f"{key[0]} did not complete the work ({result.error_kind}, {status})"
+            if state.context_flow is not None:
+                state.context_flow.set_failure(result.summary or reason)
             self._note(state, attempt, "not completed")
             if state.notes is not None:
                 state.notes.set_failure(clip_words(result.summary or reason, 80))
@@ -294,14 +306,18 @@ class Ladder:
         state.log_attempt(attempt.model_copy(update={"verification": verify}))
         if verify.passed:
             try:
-                fingerprint = tree_fingerprint(state.cwd, timeout_s=state.clock.remaining())
+                fingerprint = state.fingerprint(state.clock.remaining())
             except FingerprintError:
                 return Step(
                     "stop", "verification_fingerprint_unavailable: cannot bind verified files"
                 )
             state.update(verified_fingerprint=fingerprint)
             return Step("passed")
-        text = summarize_failure(verify.failure_tail, self._summarize, state.clock)
+        if state.context_flow is not None:
+            state.context_flow.set_failure(verify.failure_tail)
+            text = clip_words(verify.failure_tail[-1200:], 80)
+        else:
+            text = summarize_failure(verify.failure_tail, self._summarize, state.clock)
         if verify.timed_out and not text:
             text = "The verification command timed out."
         if state.notes is not None:
@@ -310,6 +326,8 @@ class Ladder:
         return Step("failed", f"verification failed after {key[0]}")
 
     def _finish_or_review(self, state: RunState, attempt: AttemptRecord) -> Step:
+        if state.context_flow is not None:
+            state.context_flow.flush()
         worker = next(a for a in state.record.attempts if a.n == attempt.n)
         if not state.record.requires_review:
             state.finish(TaskStatus.PASSED, None, worker.result.summary)
@@ -322,6 +340,8 @@ class Ladder:
             state.finish(TaskStatus.PASSED, None, worker.result.summary)
             return Step("passed")
         if verdict.kind == "blocking":
+            if state.context_flow is not None:
+                state.context_flow.set_failure(verdict.findings)
             state.log_attempt(worker.model_copy(update={"review_passed": False}))
             state.update(review_passed=False)
             if state.notes is not None:

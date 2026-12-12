@@ -15,7 +15,7 @@ from agentstack.contracts import (
 from agentstack.director.dispatcher import Dispatcher
 from agentstack.director.orchestration_choices import reviewer as pick_reviewer
 from agentstack.director.orchestration_eligibility import Eligibility
-from agentstack.director.orchestration_fingerprint import FingerprintError, tree_fingerprint
+from agentstack.director.orchestration_fingerprint import FingerprintError
 from agentstack.director.orchestration_state import RunState
 from agentstack.director.orchestration_types import PROVIDER_ERRORS, Key
 from agentstack.director.task_notes import clip_words
@@ -72,7 +72,9 @@ class Reviewer:
         while True:
             if state.clock.expired():
                 return ReviewVerdict("unavailable", "task deadline reached before review")
-            spec = self._guard_text(state, REVIEW_INSTRUCTIONS + state.task.text)
+            prompt = REVIEW_INSTRUCTIONS + state.task.text
+            delivery = state.context_flow.spec(prompt) if state.context_flow is not None else None
+            spec = self._guard_text(state, prompt)
             verdict = self._eligibility.check(
                 spec, state.routing_context(), state.options, state.cap
             )
@@ -81,6 +83,9 @@ class Reviewer:
             if key is None:
                 return ReviewVerdict("unavailable", f"{last}; {verdict.stop_reason()}")
             tried.add(key)
+            if delivery is not None:
+                # Privacy scans the full guard text above; send only task + pointer.
+                spec = delivery
             outcome = self._round(state, worker, spec, key, [*verdict.allowed])
             if outcome.kind != "unavailable":
                 return outcome
@@ -111,9 +116,7 @@ class Reviewer:
         )
         self._telemetry.record_decision(decision)
         try:
-            before = tree_fingerprint(
-                state.cwd, timeout_s=min(_FINGERPRINT_S, state.clock.remaining())
-            )
+            before = state.fingerprint(min(_FINGERPRINT_S, state.clock.remaining()))
         except FingerprintError as exc:
             return ReviewVerdict("unavailable", f"cannot verify the diff is intact: {exc}")
         outcome = self._dispatcher.call(
@@ -125,9 +128,7 @@ class Reviewer:
             return ReviewVerdict("unavailable", outcome.reason)
         attempt = outcome.attempt
         try:
-            after = tree_fingerprint(
-                state.cwd, timeout_s=min(_FINGERPRINT_S, max(state.clock.remaining(), 1.0))
-            )
+            after = state.fingerprint(min(_FINGERPRINT_S, max(state.clock.remaining(), 1.0)))
         except FingerprintError as exc:
             return ReviewVerdict(
                 "mutated", f"cannot confirm the reviewer left the diff intact: {exc}"

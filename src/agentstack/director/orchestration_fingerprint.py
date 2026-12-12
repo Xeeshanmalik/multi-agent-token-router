@@ -71,7 +71,7 @@ def _hash_file(update: Callable[[bytes], object], root: Path, rel: str, deadline
         raise FingerprintError(f"cannot read {rel} ({type(exc).__name__})") from exc
 
 
-def tree_fingerprint(path: Path, *, timeout_s: float) -> str:
+def tree_fingerprint(path: Path, *, timeout_s: float, owned_artifacts: tuple[str, ...] = ()) -> str:
     """Hash HEAD plus the content of every changed or untracked file under `path`."""
     deadline = time.monotonic() + timeout_s
 
@@ -84,7 +84,7 @@ def tree_fingerprint(path: Path, *, timeout_s: float) -> str:
     head = _git(path, ["rev-parse", "HEAD"], remaining()).strip()
     root = Path(_git(path, ["rev-parse", "--show-toplevel"], remaining()).decode().strip())
     status = _git(path, ["status", "--porcelain=v1", "-z", "--untracked-files=all"], remaining())
-    names = sorted(set(_paths(status)))
+    names = sorted(set(_paths(status)) - set(owned_artifacts))
     if len(names) > _MAX_ENTRIES:
         raise FingerprintError(f"more than {_MAX_ENTRIES} changed paths")
     digest = hashlib.sha256(head)

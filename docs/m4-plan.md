@@ -1,10 +1,11 @@
-# M4 preparation plan
+# M4 implementation and acceptance record
 
-Status: **preparation, not implemented or accepted**. Base is merged M3 `8bcbc27`.
-Work is isolated on `integration/m4-contracts` in `/private/tmp/agentstack-m4-seed`.
-The source checkout and prior B1/B2/B3 worktrees are preserved. No implementation agent has
-been started. Frozen interfaces and complete agent tasks are in `m4-interfaces.md` and
-`tasks/M4-B1.md`, `M4-B2.md`, `M4-B3.md`; implementation waits for the user's go.
+Status: **implementation integrated; offline verification passed; independent review and live
+acceptance pending**. Base is merged M3 `8bcbc27`, frozen seed `680d1ed`.
+Work is isolated on `integration/m4` in `/private/tmp/agentstack-m4-integration`.
+The source checkout and prior worktrees are preserved. The user authorized implementation
+with "go" after the three assignments. Frozen interfaces and tasks remain in
+`m4-interfaces.md` and `tasks/M4-B1.md`, `M4-B2.md`, `M4-B3.md`.
 
 ## Scope decision approved
 
@@ -22,7 +23,7 @@ freezes the models/ports and persistence design without wiring runtime commands 
 | B3 | `context/select.py`, `context/select_*.py`, `context/measurement.py`, `context/measure_*.py` | Unit `test_m4_select_*.py`, `test_m4_measure_*.py`; integration `test_m4_measure_*.py` |
 | Coordinator | All contracts/private declarations; state/telemetry migrations; configuration; CLI/stats/runtime; Director/adapters/preamble/session wiring; context package initialization; dependencies/CI; shared fixtures/docs/tasks; integration/review | Contract/migration/ownership, CLI, privacy and combined end-to-end checks |
 
-New worktrees will start from one verified seed. Old M3 branches will not be reset/reused.
+New M4 worktrees started from one verified seed. Old M3 branches were not reset/reused.
 B1/B2/B3 may only add helpers under their listed prefixes. Existing M3 modules and all
 shared changes remain coordinator-owned. Requests for shared changes precede implementation.
 

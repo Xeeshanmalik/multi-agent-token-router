@@ -10,7 +10,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from agentstack.contracts import TaskRecord, TaskStatus, TaskStore, WorkspaceHandle
+from agentstack.director.context_artifacts import check_artifact
 from agentstack.director.orchestration_fingerprint import FingerprintError, tree_fingerprint
+from agentstack.director.orchestration_fingerprint import _paths as status_paths
 from agentstack.workspace.errors import MergeConflictError, WorkspaceError, validate_task_id
 from agentstack.workspace.git import IDENTITY, SAFE, git
 from agentstack.workspace.locking import FileLock
@@ -104,6 +106,8 @@ class WorktreeManager:
         ):
             raise WorkspaceError(f"branch {branch} already exists")
         base = git(root, "rev-parse", "HEAD").stdout.strip()
+        if git(root, "ls-files", "--", ".agentstack").stdout:
+            raise WorkspaceError("managed .agentstack artifacts must not be tracked source")
         path.parent.mkdir(parents=True, exist_ok=True)
         if readonly:
             git(root, "worktree", "add", "--detach", str(path), base)
@@ -152,18 +156,37 @@ class WorktreeManager:
         ).returncode:
             raise WorkspaceError("source branch no longer contains the task's base commit")
         self._check_verified(wt, record)
-        git(wt, "add", "-A")
+        if git(wt, "ls-files", "--", ".agentstack").stdout:
+            raise WorkspaceError("managed artifacts cannot be staged or committed")
+        status = git(
+            wt, "status", "--porcelain=v1", "-z", "--untracked-files=all", *_SOURCE_PATHSPEC
+        ).stdout
+        paths = sorted(set(status_paths(status.encode("utf-8", errors="surrogateescape"))))
+        for start in range(0, len(paths), 100):
+            git(wt, "--literal-pathspecs", "add", "-A", "--", *paths[start : start + 100])
         self._check_verified(wt, record)
-        if git(wt, "status", "--porcelain").stdout:
+        if git(wt, "diff", "--cached", "--quiet", check=False).returncode:
             msg = f"agentstack: task {handle.task_id}"
             git(wt, *IDENTITY, *SAFE, "commit", "--no-verify", "-q", "-m", msg)
         tip = git(wt, "rev-parse", "HEAD").stdout.strip()
+        if git(
+            wt,
+            "log",
+            "--format=",
+            "--name-only",
+            "--full-history",
+            f"{handle.base_commit}..{tip}",
+            "--",
+            ".agentstack",
+            max_output_bytes=8 << 20,
+        ).stdout.strip():
+            raise WorkspaceError("task history contains managed artifacts; refusing merge")
         if git(wt, "merge-base", "--is-ancestor", handle.base_commit, tip, check=False).returncode:
             raise WorkspaceError("task branch no longer descends from its base commit")
         if tip == handle.base_commit:
             return
         msg = f"agentstack: merge task {handle.task_id}"
-        done = git(root, *IDENTITY, *SAFE, "merge", "--no-ff", "-m", msg, branch, check=False)
+        done = git(root, *IDENTITY, *SAFE, "merge", "--no-ff", "-m", msg, tip, check=False)
         if done.returncode != 0:
             git(root, "merge", "--abort", check=False)
             restored = git(root, "rev-parse", "HEAD").stdout.strip() == before
@@ -178,7 +201,11 @@ class WorktreeManager:
         if record.verified_fingerprint is None:
             raise WorkspaceError("task has no verified content fingerprint; rerun verification")
         try:
-            actual = tree_fingerprint(path, timeout_s=10)
+            owned: tuple[str, ...] = ()
+            if record.context is not None and record.context.brief is not None:
+                check_artifact(path, record.context.brief)
+                owned = (f".agentstack/briefs/{record.id}.md",)
+            actual = tree_fingerprint(path, timeout_s=10, owned_artifacts=owned)
         except FingerprintError as exc:
             raise WorkspaceError("verified content fingerprint is unavailable") from exc
         if actual != record.verified_fingerprint:

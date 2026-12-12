@@ -1,8 +1,9 @@
 # M4 shared interface and ownership freeze
 
-Status: **preparation only; implementation waits for the user's go**. Base is merged M3
-`8bcbc27` and parser preparation `b40f6b6`. All worktrees start at the final seed SHA reported
-by the coordinator. Publishing this seed does not launch agents. Live acceptance is pending.
+Status: **implementation authorized by the user's subsequent go; live acceptance pending**.
+This document records the shared seed's frozen interfaces. Base is merged M3
+`8bcbc27` and parser preparation `b40f6b6`. All agent worktrees started at seed `680d1ed`.
+Integration and verification results are recorded separately in docs/m4-plan.md.
 
 ## Approved scope and ownership
 
@@ -150,7 +151,11 @@ validated ContextMeasurement JSON. Index experiment/evidence/sample/mode and cre
 Do not constrain unique pair/mode: distinct task IDs for that pair are duplicate evidence
 to report. put is idempotent for identical task payloads and rejects conflicting replacement.
 list(since=aware_datetime) reads without creation/migration; missing/v2 stores have no rows.
-Corrupt records are errors, never silently dropped to manufacture completeness. Task-text
+Reads create no durable project/global DBs or sidecars: a private transient, bounded DB/WAL
+copy preserves committed WAL observations and is removed on exit. Unstable concurrent copies
+fail closed; immutable SQLite reads are not used to silently ignore WAL data.
+Corrupt records are bounded safe errors, never displayed as raw validation input or silently
+dropped to manufacture completeness. Task-text
 opt-in does not permit text or session IDs in the measurement table.
 
 B3 groups by (experiment_id,evidence), then sample_id. Status precedence: duplicate mode,
