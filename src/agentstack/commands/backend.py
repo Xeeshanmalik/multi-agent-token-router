@@ -88,7 +88,9 @@ def up(
         _err.print(f"[red]{exc}[/red]")
         raise typer.Exit(1) from exc
     if not detach:
-        _out.print("The Director shell arrives in M5; the model server stays up.")
+        from agentstack.commands.experience import shell_current
+
+        shell_current()
 
 
 @app.command()

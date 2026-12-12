@@ -10,7 +10,8 @@ records, existing modules, CLI/config/telemetry schemas, runtime facade, open/up
 package initialization, dependencies, shared docs/tests, integration and independent review.
 No agent changes another owner's files or shared declarations without coordinator approval.
 No new CLI flags or config keys are planned. Telemetry remains v3. Existing unavailable
-metrics remain explicitly unknown; a user scope question about additional collection is pending.
+metrics remain explicitly unknown. Additional collection/baseline configuration would be a
+separate scope/schema choice; this implementation retains the existing evidence model.
 
 ## Exclusive ownership
 
@@ -41,7 +42,7 @@ arguments cannot select a trusted channel, repository root, verification command
 B3 reporting.stats.TelemetryStats(db_path:Path,*,budgets:Mapping[AgentName,float]|None=None,
 baseline_model_id:str|None=None,now:Callable[[],datetime]|None=None) implements
 StatsService.report(since:str='7d')->StatsReport. reporting.stats.render_stats(report)->str.
-reporting.dashboard.Dashboard(stats:StatsService,*,port:int=8765) exposes serve()->None and
+reporting.dashboard.Dashboard(stats:StatsService,*,port:int=8765,default_since:str='7d') exposes serve()->None and
 build_server()->http.server.HTTPServer (for controlled tests). Host is fixed127.0.0.1;
 port0 is allowed for temporary tests. Coordinator calls serve for stats --web.
 

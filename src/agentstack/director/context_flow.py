@@ -35,6 +35,7 @@ from agentstack.contracts import (
     TokenUsage,
 )
 from agentstack.director.context_artifacts import check_artifact, deliver
+from agentstack.director.context_conventions import safe_convention_links
 from agentstack.director.privacy import check_privacy
 from agentstack.workspace.git import git
 
@@ -112,13 +113,16 @@ class TaskContextFlow:
         self.usages.append(snapshot.local_usage)
         self.snapshot = snapshot
         paths = list(dict.fromkeys([*state.context.paths, *(f.path for f in snapshot.files)]))
+        conventions = safe_convention_links(state.cwd, snapshot, self.config.privacy)
         # Every mapped path is privacy input: even an unselected purpose may have been
         # generated from sensitive source. An incomplete inventory cannot authorize cloud.
         state.context = state.context.model_copy(
             update={
                 "paths": paths,
                 "privacy_uncertain": state.context.privacy_uncertain
-                or any(f.parser == "uninspected" for f in snapshot.files)
+                or any(
+                    f.parser == "uninspected" and f.path not in conventions for f in snapshot.files
+                )
                 or any("files omitted:" in warning for warning in snapshot.warnings),
             }
         )

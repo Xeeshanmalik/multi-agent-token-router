@@ -1,0 +1,101 @@
+# M5 integration and acceptance record
+
+Status: implementation integrated; combined offline verification passed; independent review
+pending. Live acceptance is pending. Base is merged M4 `92c24da` (PR22); shared seed `171d84d`.
+The original source checkout and previous worktrees are preserved.
+
+## Scope and shared ownership
+
+B1 owns guarded project initialization and generated launcher scripts. B2 owns Rich shell
+and bounded stdio MCP. B3 owns read-only aggregate reporting and loopback dashboard.
+Coordinator owns shared surface/stats contracts, CLI/config/telemetry schemas, runtime facade,
+progress callbacks, backend/open wiring, egress policy, integration/wheel checks and review.
+Exact interfaces/paths are in m5-interfaces.md and tasks/M5-B*.md.
+
+No new command flags, config keys, schema migrations or dependencies are planned. Schema v3
+continues unchanged. Stats with no recorded latency, golden accuracy/over-routing, L2/L3
+agreement or explicit priced Claude baseline shows unavailable evidence. M6 collection and
+adaptive/evaluation work is not silently claimed by M5 aggregates.
+
+## Integrated behavior
+
+- init plans supported changes without executing project code. Existing custom content,
+  convention files, other MCP servers and user settings are preserved. Verify candidates
+  are confirmed before fresh writes; absent verifier requires explicit read-only-only setup.
+  Applying stale, unowned, symlinked or composed invalid plans fails safely.
+- Actual Claude project config uses mcpServers.director with agentstack/mcp, as verified from
+  installed CLI help and primary documentation. Initialization does not add global trust or
+  approve client server configuration. Generated setup files remain for user review/commit.
+- open initializes the selected repository, starts the existing backend path with download/
+  memory/consent guards, then opens the shell. up --detach stays detached; ordinary up opens
+  shell only after readiness. No automatic source commit or merge is performed.
+- install-launchers generates only project-local scripts. Folder/executable paths are quoted;
+  a Terminal is used so interactive shell/approval input is available. Finder/Raycast setup
+  comments are included, but no OS registration or AppleScript is run by this development.
+- Shell and MCP use the same typed facade. It reuses runtime authorization, budget, privacy,
+  verification/review and workspace merge seals. Tool text/arguments cannot approve a call,
+  choose another repository, inject verification or raise a spending cap. Progress contains
+  bounded status/route metadata rather than raw model transcripts.
+- MCP supports negotiated stdio initialization/tools and optional form elicitation. Only a
+  current matching human response with accept plus literal true authorizes an action. No
+  form support, decline, timeout, EOF or invalid response fails closed. stdout is protocol
+  only. No HTTP MCP, background tasks, SDK installs or secret-collecting forms are added.
+- MCP output is an external egress boundary. Private/uncertain task text, brief content,
+  paths and summaries remain local. Local terminal views redact recognized secrets. No
+  provider session IDs are exported. Client cleanup remains in runtime finally blocks;
+  the stdio entrypoint translates SIGTERM into interrupt cleanup.
+- Stats includes tasks created in the requested window and all their logged attempts,
+  preserving unknown token/cost evidence and unlogged outstanding-admission warnings.
+  Known spend remains partial when needed; no denominator means no rate. Daily configured
+  budgets are not presented as remaining headroom across a multi-day reporting window.
+- M4 comparison arithmetic/evidence labels remain visible; estimates do not become measured
+  savings and fake data cannot pass live acceptance. DB/WAL reads create no durable source
+  sidecars, perform no migration and never call a model. Dashboard is GET-only, fixed to
+  127.0.0.1 with bounded inputs/output and Host/Origin checks, without external assets.
+- Generated exact CLAUDE/GEMINI -> AGENTS links no longer falsely lock every initialized
+  project to local. Both current and immutable historical targets must be regular, bounded,
+  byte-matched and pass raw privacy checks. Paths remain in the ordinary guard. Arbitrary,
+  outside, broken or private convention links still fail closed; no sandbox setting changed.
+
+## Verification
+
+All three agents handed off complete owned files without final commits after interrupted
+per-agent full-suite requests. Their worktrees remain intact; coordinator integrated copies
+and owns the authoritative combined verification. Confirmed pre-integration checks: B1 48
+focused tests, B2 94 plus three real-facade cases, B3 60 focused tests; no interrupted full
+suite is counted as a pass.
+
+Combined offline suite: **1582 passed in 102.49 seconds**. Ruff format/check passed (264
+files); strict mypy passed (140 source files); git diff --check passed. Unit/integration tests
+use fake adapters/loopback servers and temporary repos only. Production sandbox settings
+were unchanged; the test invocation had OS permission for fake loopback binds.
+
+Offline-built isolated installed wheel passed public annotations, four-key worker schema,
+schema v3, CLI init/MCP config/native links, generated launcher files, guarded fake cloud
+delegate, stdio/status, shell exit and read-only fake-labeled stats. No launcher script or
+actual model/client task was run. Exact-source independent review and CI are pending.
+
+Focused coordinator tests cover
+route without durable state, approval decline without dispatch, real task progress/brief/
+status/merge, private MCP egress blocking, CLI forwarding/up-detach, fresh-clone open with a
+fake backend/real init+shell+runtime, default approval decline, and current/historical native
+convention privacy cases. Live setup acceptance is not inferred from these fixtures.
+
+## Live acceptance and consent
+
+- M5 Finder Quick Action / Raycast hotkey into the Director shell: pending. Requires user
+  approval for any actual GUI/OS launcher registration or configuration change.
+- Fresh unrelated clone, actual selected backend and open end-to-end: pending. Fake adapters
+  and a mocked backend do not satisfy this live criterion. Authorize the machine/model batch;
+  weight downloads, tool installs or service activation need their specific consent.
+- Interactive Claude Code loading the project MCP server and calling director.delegate:
+  pending. CLI version/help and fake stdio tests are protocol evidence only. Approve the
+  actual account-backed call batch, model/cap and any verification/merge actions separately.
+- Live dashboard/browser smoke: pending; loopback handler tests are offline implementation
+  evidence, not a claim of a user-run session.
+- M4 live five-task baseline/brief comparison, M3 live demo and all PhaseB checks remain
+  pending under their existing registers. Earlier Qwen3.5 evidence does not satisfy Qwen4.
+
+No paid/account-backed calls, actual model inference, model/image downloads, global installs,
+launcher registration or persistent service changes are authorized by implementation go.
+No test result will be substituted for these live acceptance checks.

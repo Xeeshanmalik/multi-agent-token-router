@@ -181,6 +181,10 @@ The stdio implementation follows the official
 [elicitation](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation)
 contracts. Runtime approval is separate from untrusted tool arguments; clients without
 negotiated form support cannot implicitly authorize paid calls or verification commands.
+M5's existing init/open/shell/install-launchers/mcp commands are now implemented. Existing
+stats --since/--web flags are retained; dashboard binds only 127.0.0.1:8765. Installed
+osascript rejects --help but prints its usage; this read-only probe did not send AppleEvents.
+Generated launcher scripts require later user-approved Finder/Raycast setup; none was run.
 
 M4 implementation checks (2026-12-11): `agentstack stats --help` retains `--since` and
 `--web/--no-web`, with no experiment-execution flags. Plain `stats --since 7d|24h` reads

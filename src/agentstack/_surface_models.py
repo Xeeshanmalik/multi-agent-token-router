@@ -54,13 +54,13 @@ class SurfaceRequest(_Record):
     action: Literal["route", "delegate", "status", "brief", "merge", "stats"]
     task: str | None = Field(default=None, min_length=1, max_length=8192)
     agent: AgentName | None = None
-    readonly: bool = False
+    readonly: bool = Field(default=False, strict=True)
     task_id: str | None = Field(default=None, min_length=1, max_length=64)
     since: str = "7d"
 
     @model_validator(mode="after")
     def _required(self) -> Self:
-        if self.action in ("route", "delegate") and self.task is None:
+        if self.action in ("route", "delegate") and (self.task is None or not self.task.strip()):
             raise ValueError("task is required")
         if self.action in ("brief", "merge") and self.task_id is None:
             raise ValueError("task_id is required")
@@ -90,7 +90,7 @@ class TaskView(_Record):
     agent: AgentName | None = None
     summary: str = Field(default="", max_length=2000)
     files_changed: list[str] = Field(default_factory=list, max_length=100)
-    cost_usd: float | None = None
+    cost_usd: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     cost_unknown: bool = False
 
 
