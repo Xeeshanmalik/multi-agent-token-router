@@ -147,6 +147,8 @@ class Ladder:
         return decision
 
     def _stop(self, state: RunState, reason: str) -> TaskRecord:
+        if state.context_flow is not None:
+            state.context_flow.flush()
         last = state.record.attempts[-1].result.summary if state.record.attempts else ""
         return state.finish(TaskStatus.FAILED, reason, last)
 

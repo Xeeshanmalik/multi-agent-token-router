@@ -11,6 +11,7 @@ from pathlib import Path
 
 from agentstack.contracts import BriefReference, RenderedBrief
 from agentstack.workspace.errors import validate_task_id
+from agentstack.workspace.path_io import open_directory
 
 _DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
@@ -18,7 +19,7 @@ _DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 @contextmanager
 def _directories(root: Path, *, create: bool) -> Iterator[int]:
     """Open each owned directory without following links, retaining its parent anchor."""
-    opened = [os.open(root, _DIR)]
+    opened = [open_directory(root)]
     try:
         for name in (".agentstack", "briefs"):
             if create:

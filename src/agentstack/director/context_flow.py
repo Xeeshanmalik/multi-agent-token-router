@@ -36,6 +36,7 @@ from agentstack.contracts import (
 )
 from agentstack.director.context_artifacts import check_artifact, deliver
 from agentstack.director.privacy import check_privacy
+from agentstack.workspace.git import git
 
 if TYPE_CHECKING:
     from agentstack.director.orchestration_state import RunState
@@ -75,9 +76,16 @@ class TaskContextFlow:
         self.usages: list[TokenUsage] = []
         self.delivered = False
         self.executions: list[ExecutionIdentity] = []
+        self.base_commit: str | None = None
 
     def initialize(self) -> None:
         """Build initial context only for real runs; dry-run/plan never enters this method."""
+        self.base_commit = git(
+            self.state.context.repo_root,
+            "rev-parse",
+            "HEAD",
+            timeout_s=self.state.clock.remaining(),
+        ).stdout.strip()
         if self.options.mode == "baseline":
             return
         self.refresh()
@@ -302,14 +310,10 @@ class TaskContextFlow:
             isinstance(self.adapters.get((entry.agent, entry.tier)), FakeAdapter)
             for entry in self.executions
         )
-        base = (
-            self.snapshot.base_commit
-            if self.snapshot
-            else (state.handle.base_commit if state.handle else state.context.base_commit)
+        base = self.base_commit or (
+            state.handle.base_commit if state.handle else state.context.base_commit
         )
         if base is None:
-            from agentstack.workspace.git import git
-
             base = git(state.context.repo_root, "rev-parse", "HEAD", timeout_s=5).stdout.strip()
         self.measurements.put(
             ContextMeasurement(

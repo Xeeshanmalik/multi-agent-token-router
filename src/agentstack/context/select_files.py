@@ -1,12 +1,11 @@
 """Which mapped files may be read, and proof that their contents still match the map."""
 
 import hashlib
-import os
-import stat
 from collections.abc import Sequence
 from pathlib import Path
 
 from agentstack.contracts import MapFile, StaleContextError
+from agentstack.workspace.path_io import read_regular
 
 _MANAGED = frozenset({".agentstack", ".git"})
 _MAX_BYTES = 4 << 20
@@ -48,11 +47,7 @@ def verify_digest(root: Path, file: MapFile) -> None:
     if not _inside(root, file.path):
         raise StaleContextError(f"{file.path} became a symlink")
     try:
-        fd = os.open(root / file.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd, "rb") as handle:
-            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
-                raise StaleContextError(f"{file.path} is no longer a regular file")
-            data = handle.read(_MAX_BYTES + 1)
+        data = read_regular(root, file.path, _MAX_BYTES)
     except OSError as exc:
         raise StaleContextError(f"{file.path} cannot be read ({type(exc).__name__})") from exc
     if len(data) > _MAX_BYTES or hashlib.sha256(data).hexdigest() != file.content_sha256:

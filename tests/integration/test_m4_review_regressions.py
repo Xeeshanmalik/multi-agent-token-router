@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -218,3 +219,90 @@ def test_cancelled_fake_call_keeps_unknown_usage_and_fake_evidence(
     assert record.completed is False
     assert record.provider_usage.method == "unknown"
     assert len(record.execution) == 1
+
+
+def test_terminal_failure_is_adopted_into_the_last_brief(tmp_path: Path) -> None:
+    repo = init_repo(tmp_path / "repo")
+    adapter = FakeAdapter(
+        script=[FakeOutcome(kind="fail", summary="compiler failed: missing widget")],
+        runs_dir=tmp_path / "runs",
+    )
+    runtime = build_runtime(
+        repo, Config(), lambda a, c: True, adapters={("local", 1): adapter}, db_path=tmp_path / "db"
+    )
+    try:
+        record = runtime.director.run(
+            TaskSpec(id="failure", text="fix README.md"),
+            RoutingContext(repo_root=repo),
+            RunOptions(forced_agent="local", readonly=True),
+        )
+        assert record.status is TaskStatus.FAILED
+        assert record.context is not None
+        assert record.context.brief is not None
+        text = record.context.brief.path.read_text()
+        assert "compiler failed: missing widget" in text
+        assert "## Last failure" in text
+    finally:
+        runtime.close()
+
+
+def test_worker_commit_does_not_change_measurement_starting_base(tmp_path: Path) -> None:
+    repo = init_repo(tmp_path / "repo")
+    starting = git(repo, "rev-parse", "HEAD").strip()
+    db = tmp_path / "db"
+    for mode in ("baseline", "brief"):
+        worker = FakeAdapter(
+            script=[FakeOutcome(files={"result.txt": "ok"})], runs_dir=tmp_path / "runs"
+        )
+        review = FakeAdapter(name="codex", tier=2, runs_dir=tmp_path / "runs")
+        original = worker.run
+
+        def commit_source(
+            task: TaskSpec,
+            cwd: Path,
+            readonly: bool,
+            resume: str | None,
+            call: Callable[[TaskSpec, Path, bool, str | None], AgentResult] = original,
+        ) -> AgentResult:
+            result = call(task, cwd, readonly, resume)
+            git(cwd, "add", "result.txt")
+            git(
+                cwd,
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@example.com",
+                "commit",
+                "-qm",
+                "result",
+            )
+            return result
+
+        worker.run = commit_source  # type: ignore[method-assign]
+        runtime = build_runtime(
+            repo,
+            Config(verify="true"),
+            lambda a, c: True,
+            adapters={("local", 1): worker, ("codex", 2): review},
+            db_path=db,
+        )
+        try:
+            record = runtime.director.run(
+                TaskSpec(id=mode, text="fix authentication in result.txt"),
+                RoutingContext(repo_root=repo),
+                RunOptions(
+                    forced_agent="local", approved_verify="true", approved_cloud_caps={"codex": 0.1}
+                ),
+                context_options=ContextRunOptions(
+                    mode=mode, experiment_id="committed", sample_id="one"
+                ),
+            )
+            assert record.status is TaskStatus.PASSED
+            assert record.review_passed is True
+        finally:
+            runtime.close()
+    observations = SqliteContextMeasurementStore(db).list(
+        since=datetime.now(UTC) - timedelta(days=1)
+    )
+    assert {row.base_commit for row in observations} == {starting}
+    assert TokenComparator().compare(observations)[0].complete is True
