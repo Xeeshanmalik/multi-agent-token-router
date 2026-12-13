@@ -101,12 +101,18 @@ class Dispatcher:
             )
         except BudgetDeniedError as exc:
             return CallOutcome("budget", reason=str(exc))
-        state.next_n += 1
-        if state.clock.expired():
+        try:
+            state.next_n += 1
+            expired = state.clock.expired()
+            if not expired and state.context_flow is not None:
+                state.context_flow.begin_call(agent, role, key[1])
+        except BaseException:
+            with contextlib.suppress(Exception):
+                self._budget.settle(ticket, None, started=False)
+            raise
+        if expired:
             self._budget.settle(ticket, None, started=False)
             return CallOutcome("deadline", reason="task deadline reached")
-        if state.context_flow is not None:
-            state.context_flow.begin_call(agent, role, key[1])
         result = self._run(state, adapter, ticket, spec, role, readonly, agent, key[1])
         attempt = AttemptRecord(
             task_id=spec.id,
@@ -134,15 +140,21 @@ class Dispatcher:
         agent: AgentName,
         tier: int,
     ) -> AgentResult:
-        run_spec = TaskSpec(
-            id=spec.id,
-            text=spec.text,
-            brief_path=spec.brief_path,
-            max_usd=ticket.reserved_usd or None,
-            timeout_s=state.clock.remaining(),
-        )
         try:
-            result = adapter.run(run_spec, state.cwd, readonly, state.resume_for(agent, role, tier))
+            run_spec = TaskSpec(
+                id=spec.id,
+                text=spec.text,
+                brief_path=spec.brief_path,
+                max_usd=ticket.reserved_usd or None,
+                timeout_s=state.clock.remaining(),
+            )
+            resume = state.resume_for(agent, role, tier)
+        except BaseException:
+            with contextlib.suppress(Exception):
+                self._budget.settle(ticket, None, started=False)
+            raise
+        try:
+            result = adapter.run(run_spec, state.cwd, readonly, resume)
         except Exception as exc:
             self._budget.settle(ticket, None, started=True)
             state.add_cost(agent, None)

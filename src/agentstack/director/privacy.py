@@ -85,7 +85,7 @@ def check_privacy(task_text: str, context: RoutingContext, policy: Privacy) -> P
     if not findings:
         findings += check_task_history(context, policy)
     if policy.secret_scan and not findings:
-        findings += check_baseline(context)
+        findings += check_baseline(context, policy)
     unique = tuple(dict.fromkeys(findings))
     return PrivacyVerdict(bool(unique), unique)
 

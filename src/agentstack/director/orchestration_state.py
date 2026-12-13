@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -43,6 +45,7 @@ class RunState:
         record: TaskRecord,
         tasks: TaskStore,
         telemetry: TelemetryStore,
+        progress: Callable[[TaskRecord], None] | None = None,
     ) -> None:
         self.task = task
         self.context = context
@@ -59,6 +62,7 @@ class RunState:
         self.worker_calls = 0
         self._tasks = tasks
         self._telemetry = telemetry
+        self._progress = progress
         self._sessions: dict[tuple[AgentName, AttemptRole, Path], str] = {}
 
     @property
@@ -70,6 +74,9 @@ class RunState:
         """Replace fields on the record, stamp it and persist it atomically."""
         self.record = self.record.model_copy(update={**changes, "updated_at": self.clock.now()})
         self._tasks.put(self.record)
+        if self._progress is not None:
+            with contextlib.suppress(Exception):
+                self._progress(self.record)
 
     def set_status(self, status: TaskStatus) -> None:
         """Persist a lifecycle transition."""

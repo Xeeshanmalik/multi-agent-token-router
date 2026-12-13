@@ -29,6 +29,7 @@ from typing import Any
 
 import yaml
 
+from agentstack.cancellation import check_cancelled, current_cancellation
 from agentstack.contracts import SUMMARY_MAX_WORDS, ErrorKind, TaskSpec, WorkerResult
 from agentstack.workspace.git import git
 
@@ -83,6 +84,7 @@ def run_process(
 ) -> ProcessOutput:
     """Run `argv` in `cwd` with a timeout; a missing binary yields returncode 127."""
     start = time.monotonic()
+    check_cancelled()
     try:
         proc = subprocess.Popen(  # noqa: S603 - argv list, no shell
             argv,
@@ -98,7 +100,20 @@ def run_process(
     except FileNotFoundError as exc:
         return ProcessOutput(127, "", str(exc), time.monotonic() - start)
     try:
-        out, err = proc.communicate(timeout=timeout_s)
+        if current_cancellation() is None:
+            out, err = proc.communicate(timeout=timeout_s)
+        else:
+            while True:
+                check_cancelled()
+                remaining = start + timeout_s - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(argv, timeout_s)
+                try:
+                    out, err = proc.communicate(timeout=min(0.05, remaining))
+                    break
+                except subprocess.TimeoutExpired:
+                    if time.monotonic() >= start + timeout_s:
+                        raise
         timed_out = False
     except subprocess.TimeoutExpired:
         out, err = _stop_group(proc, grace_s)

@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from agentstack.adapters import _common as common
 from agentstack.adapters import _result as res
 from agentstack.backends.base import BackendBase
+from agentstack.cancellation import check_cancelled
 from agentstack.config import ReasoningEffort
 from agentstack.contracts import AgentResult, ErrorKind, TaskSpec
 from agentstack.llm.local_client import (
@@ -63,6 +64,7 @@ def resolve_inside(root: Path, rel: str) -> Path:
 
 def _tool_limit(deadline: float | None) -> tuple[float, bool]:
     """Return (seconds a tool may run, whether the task deadline is what limits it)."""
+    check_cancelled()
     if deadline is None:
         return _TOOL_TIMEOUT_S, False
     remaining = deadline - time.monotonic()
@@ -96,6 +98,7 @@ def _run_bounded(
     ):
         stdin.write(stdin_text.encode())
         stdin.seek(0)
+        check_cancelled()
         proc = subprocess.Popen(  # noqa: S603
             argv, cwd=cwd, stdin=stdin, stdout=out, stderr=err, start_new_session=True
         )
@@ -103,6 +106,7 @@ def _run_bounded(
             end = time.monotonic() + limit
             truncated = False
             while proc.poll() is None:
+                check_cancelled()
                 if os.fstat(out.fileno()).st_size > max_out:
                     truncated = True
                     break
@@ -111,6 +115,7 @@ def _run_bounded(
                         raise ToolDeadlineError(f"task deadline reached during {argv[0]}")
                     raise ToolError(f"{argv[0]} timed out after {limit:.0f}s")
                 time.sleep(0.005)
+            check_cancelled()
             if truncated:
                 _kill(proc)
             # The final size also catches a process which finished between polls.
@@ -308,9 +313,10 @@ class BuiltinLocalAdapter:
     ) -> str:
         """Run one tool and return its text; every failure becomes an `error: ...` result.
 
-        Only `ToolDeadlineError` escapes (the task's time is up); the run loop ends on it.
+        Tool deadlines and request cancellation escape so the run stops and cleans up.
         """
         try:
+            check_cancelled()
             if action.tool == "read_file":
                 end = action.end if action.end > 0 else None
                 return read_file(root, action.path, max(action.start, 1), end, deadline)
@@ -339,6 +345,7 @@ class BuiltinLocalAdapter:
         note = ""
         final: dict[str, Any] | None = None
         for _ in range(self._max_turns):
+            check_cancelled()
             if time.monotonic() >= deadline:
                 error, note = "timeout", "deadline reached"
                 break
@@ -366,6 +373,7 @@ class BuiltinLocalAdapter:
                 elif tokens[index] is not None:
                     tokens[index] = int(tokens[index] or 0) + int(getattr(reply.usage, field))
             messages.append({"role": "assistant", "content": reply.text})
+            check_cancelled()
             try:
                 action = action_cls.model_validate_json(reply.text)
             except ValidationError as exc:
