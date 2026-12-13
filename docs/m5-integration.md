@@ -1,7 +1,7 @@
 # M5 integration and acceptance record
 
 Status: implementation integrated; review fixes and combined offline verification passed;
-independent re-review pending. Live acceptance is pending. Base is merged M4 `92c24da`
+independent source review cleared. Live acceptance is pending. Base is merged M4 `92c24da`
 (PR22); shared seed `171d84d`.
 The original source checkout and previous worktrees are preserved.
 
@@ -76,9 +76,8 @@ were unchanged; the test invocation had OS permission for fake loopback binds.
 Offline-built isolated installed wheel passed public annotations, four-key worker schema,
 schema v3, CLI init/MCP config/native links, generated launcher files, guarded fake cloud
 delegate, stdio/status, shell exit and read-only fake-labeled stats. No launcher script or
-actual model/client task was run. The wheel was rebuilt and this smoke repeated after review
-fixes, with a connected MCP input held open until its response. Exact-source re-review and
-final-head CI are pending.
+actual model/client task was run. The wheel was rebuilt and this smoke repeated after both
+review-fix rounds, with a connected MCP input held open until its response.
 
 Independent review of `8b130c4` reproduced three findings, all addressed with regression
 tests: active MCP cancellation/EOF now reaches cooperative runtime cancellation and native
@@ -87,7 +86,7 @@ double counting, preserving unknown token evidence; valid TOML with malformed me
 shapes now produces bounded warnings rather than an AttributeError. Cancellation tests
 include the real facade/Director/native runner, task cancellation state, FIFO waiters,
 wrong/stale request IDs and late-success suppression. No asynchronous thread termination
-or sandbox relaxation was introduced. These fixes still require independent re-review.
+or sandbox relaxation was introduced.
 
 Re-review of `34521ab` cleared the spend/metadata changes but reproduced three adjacent
 cancellation gaps: built-in tool subprocesses ignored the request signal; stdout writes held
@@ -98,10 +97,24 @@ with not-started settlement. A bounded single output writer avoids state-lock I/
 cancellation/EOF or a five-second output deadline unwind caller-thread cleanup. Already
 started OS writes cannot be retracted; abandoned connections start no further write/flush.
 Focused native/budget tests passed 94 cases and MCP tests passed 92 cases. The combined suite
-and rebuilt installed-wheel smoke passed again after these corrections. Exact-source
-re-review and final-head CI are pending. Earlier CI at `34521ab` passed on Ubuntu/macOS
+and rebuilt installed-wheel smoke passed again after these corrections. Earlier CI at
+`34521ab` passed on Ubuntu/macOS
 ([run](https://github.com/Xeeshanmalik/multi-agent-token-router/actions/runs/49072558007));
 that result does not cover the subsequent corrections.
+
+Final independent read-only review cleared exact source
+`a2fee98fc1871157cfe04c0a28c66d5aec82b929` with **no remaining actionable findings**.
+The reviewer independently reproduced prompt built-in cancellation (~58 ms), not-started
+reservation settlement without adapter dispatch, and cancellation/cleanup under blocked
+stdout with no subsequent flush. Their 49 focused regression tests passed; HEAD and
+worktree remained unchanged. The closeout after this source changes documentation only.
+
+CI for the source candidate is
+[run 49073912124](https://github.com/Xeeshanmalik/multi-agent-token-router/actions/runs/49073912124).
+The final documentation-head Ubuntu/macOS checks and their conclusions are recorded in
+[PR #23](https://github.com/Xeeshanmalik/multi-agent-token-router/pull/23) after they finish;
+the PR remains draft until those checks pass. CI and source review are offline verification,
+and do not establish live milestone acceptance.
 
 Focused coordinator tests cover
 route without durable state, approval decline without dispatch, real task progress/brief/
