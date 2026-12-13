@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import TextIO
 
 from agentstack.cancellation import CancelToken, RequestCancelledError
+from agentstack.surfaces.mcp_output import OutputWriter
 
 MAX_MESSAGE_BYTES = 1 << 20
 MAX_OUTPUT_BYTES = 1 << 20
@@ -60,7 +61,8 @@ class Connection:
     """One stdio session; daemon reader cannot block the caller's approval deadline."""
 
     def __init__(self, source: TextIO, output: TextIO) -> None:
-        self._source, self._output = source, output
+        self._source = source
+        self._writer = OutputWriter(output)
         self._queue: queue.Queue[Incoming] = queue.Queue(maxsize=16)
         self._stopped = threading.Event()
         self._state_lock = threading.Lock()
@@ -184,20 +186,33 @@ class Connection:
         encoded = json.dumps(message, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
         if len(encoded.encode("utf-8")) > MAX_OUTPUT_BYTES:
             raise ValueError("response exceeds output budget")
-        # Linearize a tool reply with the reader's lifetime signal. A cancellation
-        # processed before this point cannot race a successful reply onto stdout.
         with self._state_lock:
-            result = message.get("result")
-            if self._active is not None and isinstance(result, dict) and "isError" in result:
-                request_id, token = self._active
-                if type(message.get("id")) is type(request_id) and message.get("id") == request_id:
+            active = self._active
+        result = message.get("result")
+        cancelled_reply = isinstance(result, dict) and result.get("isError") is True
+
+        def check() -> None:
+            # The writer rechecks immediately before committing to an emission.
+            # No caller-owned write or flush runs while holding this state lock.
+            with self._state_lock:
+                if self._stopped.is_set():
+                    raise BrokenPipeError("output connection closed")
+                if active is not None:
                     if self._ended:
                         raise EOFError("client input closed")
-                    if token.is_set() and result.get("isError") is False:
+                    if active[1].is_set() and not cancelled_reply:
                         raise RequestCancelledError("request cancelled")
-            self._output.write(encoded + "\n")
-            self._output.flush()
+
+        try:
+            self._writer.send(encoded + "\n", check)
+        except BaseException:
+            # Returning to the service's caller is essential: its runtime cleanup
+            # cannot run on the daemon writer. Never retry a stalled connection.
+            self._end_input()
+            self.close()
+            raise
 
     def close(self) -> None:
         """Stop queued reading without closing caller-owned stdio streams."""
         self._stopped.set()
+        self._writer.close()

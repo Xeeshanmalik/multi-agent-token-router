@@ -102,6 +102,11 @@ Matching active request cancellation, EOF and bounded-input overflow signal coop
 runtime cancellation immediately. Native process/verification groups and local-client gate
 waits honor the signal; cancellation cannot emit a late successful tool result. A custom
 injected service must cooperate with the request cancellation scope to interrupt its work.
+Output uses one serialized daemon writer and at most one pending bounded frame, with a
+five-second total send budget and cooperative cancellation waits. Backpressure never holds
+the reader's state lock. Abandonment permits caller-thread cleanup and starts no subsequent
+write or flush; an OS write already in progress cannot be safely retracted. Caller-owned
+stdio streams are not closed. Unstarted budget tickets are settled on preparation failure.
 
 Coordinator facade reuses existing runtime authorization/budget/privacy/worktree/merge
 checks and closes clients in finally. MCP outputs are an external egress boundary: local-only

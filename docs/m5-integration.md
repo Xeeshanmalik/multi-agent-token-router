@@ -66,9 +66,10 @@ and owns the authoritative combined verification. Confirmed pre-integration chec
 focused tests, B2 94 plus three real-facade cases, B3 60 focused tests; no interrupted full
 suite is counted as a pass.
 
-Initial combined offline suite at `8b130c4`: 1582 passed in 102.49 seconds. After review fixes:
-**1627 passed in 101.13 seconds**. Ruff format/check passed (270 files); strict mypy passed
-(141 source files); git diff --check passed. Unit/integration tests
+Initial combined offline suite at `8b130c4`: 1582 passed in 102.49 seconds; first corrections
+at `34521ab`: 1627 passed in 101.13 seconds. After the final cancellation corrections:
+**1638 passed in 102.02 seconds**. Ruff format/check passed (273 files); strict mypy passed
+(142 source files); git diff --check passed. Unit/integration tests
 use fake adapters/loopback servers and temporary repos only. Production sandbox settings
 were unchanged; the test invocation had OS permission for fake loopback binds.
 
@@ -87,6 +88,20 @@ shapes now produces bounded warnings rather than an AttributeError. Cancellation
 include the real facade/Director/native runner, task cancellation state, FIFO waiters,
 wrong/stale request IDs and late-success suppression. No asynchronous thread termination
 or sandbox relaxation was introduced. These fixes still require independent re-review.
+
+Re-review of `34521ab` cleared the spend/metadata changes but reproduced three adjacent
+cancellation gaps: built-in tool subprocesses ignored the request signal; stdout writes held
+the cancellation state lock under backpressure; and interruption between budget reservation
+and dispatch could leave an unstarted ticket held. The built-in runner now checks before
+spawn, during polling and between tool phases; all post-reservation preparation is guarded
+with not-started settlement. A bounded single output writer avoids state-lock I/O and lets
+cancellation/EOF or a five-second output deadline unwind caller-thread cleanup. Already
+started OS writes cannot be retracted; abandoned connections start no further write/flush.
+Focused native/budget tests passed 94 cases and MCP tests passed 92 cases. The combined suite
+and rebuilt installed-wheel smoke passed again after these corrections. Exact-source
+re-review and final-head CI are pending. Earlier CI at `34521ab` passed on Ubuntu/macOS
+([run](https://github.com/Xeeshanmalik/multi-agent-token-router/actions/runs/49072558007));
+that result does not cover the subsequent corrections.
 
 Focused coordinator tests cover
 route without durable state, approval decline without dispatch, real task progress/brief/
