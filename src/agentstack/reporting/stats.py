@@ -66,20 +66,20 @@ class TelemetryStats:
         try:
             with self._db.read() as conn:
                 if conn is None:
-                    return self._aggregate(since, [], [], [], (False, False))
+                    return self._aggregate(since, [], [], [], data.Admissions(False, False, []))
                 version = conn.execute("PRAGMA user_version").fetchone()[0]
                 tables = {
                     r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
                 }
                 if version == 0 and not tables:
-                    return self._aggregate(since, [], [], [], (False, False))
+                    return self._aggregate(since, [], [], [], data.Admissions(False, False, []))
                 if version not in (1, 2, 3):
                     raise data.StatsDataError("Unsupported telemetry schema for stats.")
                 tasks = data.tasks(conn, cutoff, version)
                 selected = {task.task_id for task in tasks}
                 attempts = data.attempts(conn, selected)
                 pending = data.outstanding(
-                    conn, selected, {(a.task_id, a.n) for a in attempts}, version
+                    conn, selected, {(a.task_id, a.n): a for a in attempts}, version
                 )
                 comparisons = TokenComparator().compare(data.measurements(conn, cutoff, version))
                 return self._aggregate(since, tasks, attempts, list(comparisons), pending)
@@ -94,33 +94,57 @@ class TelemetryStats:
         tasks: list[data.TaskData],
         attempts: list[data.AttemptData],
         comparisons: list[TokenComparisonReport],
-        pending: tuple[bool, bool],
+        pending: data.Admissions,
     ) -> StatsReport:
         solved = sum(task.solved for task in tasks)
-        known = math.fsum(task.known_cost for task in tasks)
+        by_task: dict[str, list[float]] = {}
+        for attempt in attempts:
+            if attempt.cost is not None:
+                by_task.setdefault(attempt.task_id, []).append(attempt.cost)
+        for charge in pending.supplemental_costs:
+            by_task.setdefault(charge.task_id, []).append(charge.amount)
+        observed = {ident: math.fsum(costs) for ident, costs in by_task.items()}
+        # Terminal task totals are an overlapping aggregate, not another charge.
+        # Retain legacy final totals without adding them to their per-call evidence.
+        legacy_residual = math.fsum(
+            max(task.known_cost - observed.get(task.task_id, 0.0), 0.0)
+            for task in tasks
+            if task.terminal
+            and not math.isclose(
+                task.known_cost, observed.get(task.task_id, 0.0), rel_tol=1e-12, abs_tol=1e-12
+            )
+        )
+        known = math.fsum([*observed.values(), legacy_residual])
         unknown = (
-            pending[1]
+            pending.cost_unknown
             or any(t.unknown_cost for t in tasks)
             or any(a.cost is None for a in attempts)
         )
         tin = (
             None
-            if pending[0] or any(a.tokens_in is None for a in attempts)
+            if pending.tokens_incomplete or any(a.tokens_in is None for a in attempts)
             else sum(a.tokens_in or 0 for a in attempts)
         )
         tout = (
             None
-            if pending[0] or any(a.tokens_out is None for a in attempts)
+            if pending.tokens_incomplete or any(a.tokens_out is None for a in attempts)
             else sum(a.tokens_out or 0 for a in attempts)
         )
         notes = list(_UNRECORDED)
-        if pending[0]:
+        if pending.tokens_incomplete:
             notes.append(
-                "Outstanding/interrupted unlogged calls prevent complete token and cost totals."
+                "Unlogged admissions prevent complete token totals; "
+                "cost flags retain their separate known/unknown evidence."
+            )
+        if legacy_residual:
+            notes.append(
+                f"Known spend includes ${legacy_residual:.4f} from legacy final task totals "
+                "without matching per-call attribution; "
+                "provider totals cover observed charges only."
             )
         baseline = (
             estimate_cost(self._baseline, tin, tout)
-            if self._baseline and self._baseline.startswith("claude-")
+            if self._baseline and self._baseline.startswith("claude-") and not legacy_residual
             else None
         )
         if baseline is None:
@@ -135,7 +159,12 @@ class TelemetryStats:
                 ProviderStats(
                     agent=agent,
                     calls=len(calls),
-                    known_spend_usd=math.fsum(a.cost or 0 for a in calls),
+                    known_spend_usd=math.fsum(
+                        [
+                            *(a.cost for a in calls if a.cost is not None),
+                            *(c.amount for c in pending.supplemental_costs if c.agent == agent),
+                        ]
+                    ),
                     unknown_cost_calls=sum(a.cost is None for a in calls),
                     daily_budget_usd=self._budgets.get(agent),
                 )
@@ -188,8 +217,9 @@ def render_stats(report: StatsReport) -> str:
         f"estimated cost avoided USD: {_value(report.estimated_cost_avoided_usd)}",
     ]
     lines += [
-        f"  {p.agent}: {p.calls} observed calls; ${p.known_spend_usd:.4f} known; "
-        f"{p.unknown_cost_calls} unknown-cost calls; "
+        f"  {p.agent}: {p.calls} logged calls; ${p.known_spend_usd:.4f} known "
+        "(logged fees + nonduplicated settled admissions); "
+        f"{p.unknown_cost_calls} unknown-cost logged calls; "
         f"configured daily limit USD={_value(p.daily_budget_usd)}"
         for p in report.providers
     ]

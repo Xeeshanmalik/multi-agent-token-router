@@ -2,6 +2,7 @@
 
 import math
 import sqlite3
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -25,6 +26,7 @@ class TaskData:
     known_cost: float
     unknown_cost: bool
     escalations: int
+    terminal: bool
 
 
 @dataclass(frozen=True)
@@ -37,6 +39,24 @@ class AttemptData:
     tokens_in: int | None
     tokens_out: int | None
     cost: float | None
+
+
+@dataclass(frozen=True)
+class SettledCost:
+    """A known admission charge not already supplied by its logged attempt cost."""
+
+    task_id: str
+    agent: AgentName
+    amount: float
+
+
+@dataclass(frozen=True)
+class Admissions:
+    """Missing-attempt provenance and additional, deduplicated settled charges."""
+
+    tokens_incomplete: bool
+    cost_unknown: bool
+    supplemental_costs: list[SettledCost]
 
 
 def rows(conn: sqlite3.Connection, sql: str) -> list[tuple[object, ...]]:
@@ -107,7 +127,18 @@ def tasks(conn: sqlite3.Connection, cutoff: datetime, version: int) -> list[Task
         if created_at >= cutoff:
             selected.append(
                 TaskData(
-                    ident, state in (TaskStatus.PASSED, TaskStatus.MERGED), known, bool(flag), count
+                    ident,
+                    state in (TaskStatus.PASSED, TaskStatus.MERGED),
+                    known,
+                    bool(flag),
+                    count,
+                    state
+                    in (
+                        TaskStatus.PASSED,
+                        TaskStatus.FAILED,
+                        TaskStatus.MERGED,
+                        TaskStatus.DISCARDED,
+                    ),
                 )
             )
     return selected
@@ -131,12 +162,16 @@ def attempts(conn: sqlite3.Connection, wanted: set[str]) -> list[AttemptData]:
 
 
 def outstanding(
-    conn: sqlite3.Connection, wanted: set[str], logged: set[tuple[str, int]], version: int
-) -> tuple[bool, bool]:
-    """Unlogged active/interrupted admissions prevent complete token/cost claims."""
+    conn: sqlite3.Connection,
+    wanted: set[str],
+    logged: Mapping[tuple[str, int], AttemptData],
+    version: int,
+) -> Admissions:
+    """Retain known settled fees without counting the same call's logged fee twice."""
     if version < 2:
-        return False, False
+        return Admissions(False, False, [])
     incomplete = unknown_cost = False
+    supplemental: list[SettledCost] = []
     for ident, n, status, agent, actual in rows(
         conn, "SELECT task_id,n,status,agent,actual_usd FROM budget_reservations"
     ):
@@ -149,13 +184,22 @@ def outstanding(
             raise StatsDataError("Invalid telemetry metadata.")
         if not isinstance(agent, str) or agent not in AGENT_NAMES:
             raise StatsDataError("Invalid telemetry metadata.")
-        if status == "settled":
-            amount(actual)
         key = (ident, integer(n))
-        if ident in wanted and key not in logged and status != "cancelled":
+        settled = amount(actual) if status == "settled" else None
+        if ident not in wanted:
+            continue
+        attempt = logged.get(key)
+        if attempt is not None and attempt.agent != agent:
+            raise StatsDataError("Invalid telemetry metadata.")
+        if settled is not None:
+            if attempt is None or attempt.cost is None:
+                supplemental.append(SettledCost(ident, agent, settled))
+            elif not math.isclose(attempt.cost, settled, rel_tol=1e-12, abs_tol=1e-12):
+                raise StatsDataError("Invalid telemetry cost metadata.")
+        if attempt is None and status != "cancelled":
             incomplete = True
             unknown_cost |= agent != "local" and status in ("reserved", "unknown")
-    return incomplete, unknown_cost
+    return Admissions(incomplete, unknown_cost, supplemental)
 
 
 def measurements(

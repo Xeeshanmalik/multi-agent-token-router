@@ -6,6 +6,12 @@ import time
 from typing import TextIO
 
 from agentstack import __version__
+from agentstack.cancellation import (
+    CancelToken,
+    RequestCancelledError,
+    cancellation_scope,
+    check_cancelled,
+)
 from agentstack.contracts import ApprovalRequest, SurfaceEvent, SurfaceResponse, SurfaceService
 from agentstack.surfaces import mcp_io
 from agentstack.surfaces.mcp_io import Connection, InputTimeoutError
@@ -88,6 +94,7 @@ class Session:
 
     def approval(self, request: ApprovalRequest) -> bool:
         """Ask a negotiated human form and accept only its current exact literal-true response."""
+        check_cancelled()
         if not self.form or self.closed:
             return False
         approval_id = "agentstack-approval-" + secrets.token_hex(16)
@@ -118,10 +125,12 @@ class Session:
             }
         )
         while (remaining := deadline - time.monotonic()) > 0:
+            check_cancelled()
             try:
                 incoming = self.connection.receive(remaining)
             except InputTimeoutError:
                 return False
+            check_cancelled()
             if incoming.eof:
                 self.closed = True
                 return False
@@ -156,6 +165,7 @@ class Session:
 
     def progress(self, event: SurfaceEvent) -> None:
         """Send progress only for the current client's declared progress token."""
+        check_cancelled()
         if self.progress_token is None:
             return
         self.progress_count += 1
@@ -171,7 +181,7 @@ class Session:
             }
         )
 
-    def _call(self, request_id: object, params: object) -> None:
+    def _call(self, request_id: object, params: object, arrived: float) -> None:
         obj = mapping(params)
         try:
             if obj is None or set(obj) - {"name", "arguments", "_meta"}:
@@ -185,8 +195,13 @@ class Session:
             _error(self.connection, request_id, -32602, "Invalid tool parameters")
             return
         self.active_id, self.progress_token, self.progress_count = request_id, token, 0
+        cancellation = CancelToken()
+        self.connection.activate(request_id, cancellation, arrived)
         try:
-            response = self.service.call(request, approve=self.approval, progress=self.progress)
+            with cancellation_scope(cancellation):
+                check_cancelled()
+                response = self.service.call(request, approve=self.approval, progress=self.progress)
+                check_cancelled()
             checked = SurfaceResponse.model_validate_json(response.model_dump_json(warnings="none"))
             value = _clean(checked.model_dump(mode="json"))
             import json
@@ -199,7 +214,23 @@ class Session:
             }
             if self.version != "2024-11-05":
                 result["structuredContent"] = value
+            if cancellation.is_set():
+                raise RequestCancelledError("request cancelled")
             _result(self.connection, request_id, result)
+        except RequestCancelledError:
+            if self.connection.disconnected:
+                self.closed = True
+            else:
+                _result(
+                    self.connection,
+                    request_id,
+                    {
+                        "content": [
+                            {"type": "text", "text": "Request cancelled; task state retained."}
+                        ],
+                        "isError": True,
+                    },
+                )
         except BrokenPipeError:
             self.closed = True
         except Exception:
@@ -215,9 +246,10 @@ class Session:
                 },
             )
         finally:
+            self.connection.deactivate(cancellation)
             self.active_id, self.progress_token = None, None
 
-    def dispatch(self, value: object) -> None:
+    def dispatch(self, value: object, *, arrived: float | None = None) -> None:
         """Handle one strict JSON-RPC request/notification; unsolicited responses grant nothing."""
         obj = mapping(value)
         if obj is None or obj.get("jsonrpc") != "2.0":
@@ -250,7 +282,7 @@ class Session:
             else:
                 _result(self.connection, request_id, {"tools": tools_list()})
         elif method == "tools/call":
-            self._call(request_id, params)
+            self._call(request_id, params, arrived if arrived is not None else time.monotonic())
         else:
             _error(self.connection, request_id, -32601, "Method not found")
 
@@ -278,7 +310,7 @@ def serve_stdio(
             if incoming.error is not None:
                 _error(connection, None, -32700, incoming.error)
             else:
-                session.dispatch(incoming.value)
+                session.dispatch(incoming.value, arrived=incoming.arrived)
             if session.closed:
                 return
     except (KeyboardInterrupt, EOFError, OSError, BrokenPipeError):

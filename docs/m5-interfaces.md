@@ -98,6 +98,10 @@ true. Decline/cancel/timeout/EOF/malformed/unsupported capability fail closed. T
 such as approved/yes/verify/max_usd cannot bypass runtime consent. Approval responses belong
 to the current call only. Methoderrors are JSONRPCerrors; tool execution errors use isError.
 Sequential calls are acceptable; no advertised concurrency/background task capability.
+Matching active request cancellation, EOF and bounded-input overflow signal cooperative
+runtime cancellation immediately. Native process/verification groups and local-client gate
+waits honor the signal; cancellation cannot emit a late successful tool result. A custom
+injected service must cooperate with the request cancellation scope to interrupt its work.
 
 Coordinator facade reuses existing runtime authorization/budget/privacy/worktree/merge
 checks and closes clients in finally. MCP outputs are an external egress boundary: local-only

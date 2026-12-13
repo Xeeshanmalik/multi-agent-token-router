@@ -16,6 +16,7 @@ import time
 import uuid
 from pathlib import Path
 
+from agentstack.cancellation import check_cancelled, current_cancellation
 from agentstack.contracts import VerifyResult
 from agentstack.director.verify_output import OutputCapture
 
@@ -72,6 +73,7 @@ class CommandVerifier:
             raise ValueError("verification needs a positive, finite timeout")
         if not cwd.is_dir():
             raise ValueError(f"verification directory does not exist: {cwd}")
+        check_cancelled()
         log_dir = self._runs_dir / "verify" / f"{int(time.time())}-{uuid.uuid4().hex[:8]}"
         log_dir.mkdir(parents=True)
         started = time.monotonic()
@@ -89,7 +91,20 @@ class CommandVerifier:
         capture.start()
         timed_out = False
         try:
-            proc.wait(timeout=timeout_s)
+            if current_cancellation() is None:
+                proc.wait(timeout=timeout_s)
+            else:
+                while True:
+                    check_cancelled()
+                    remaining = started + timeout_s - time.monotonic()
+                    if remaining <= 0:
+                        raise subprocess.TimeoutExpired(proc.args, timeout_s)
+                    try:
+                        proc.wait(timeout=min(0.05, remaining))
+                        break
+                    except subprocess.TimeoutExpired:
+                        if time.monotonic() >= started + timeout_s:
+                            raise
         except subprocess.TimeoutExpired:
             timed_out = True
             _stop_group(proc, self._grace_s, signal.SIGINT)

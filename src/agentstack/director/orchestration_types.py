@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
+from agentstack.cancellation import check_cancelled
 from agentstack.contracts import AgentName, AttemptRole
 
 Key = tuple[AgentName, int]
@@ -26,6 +27,7 @@ class Clock:
 
     def remaining(self) -> float:
         """Seconds left before the deadline (zero or negative once it has passed)."""
+        check_cancelled()
         return self.deadline - self.monotonic()
 
     def expired(self) -> bool:

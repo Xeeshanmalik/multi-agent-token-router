@@ -7,6 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
+from agentstack.cancellation import RequestCancelledError, check_cancelled
 from agentstack.config import Config, ConfigError, load_config
 from agentstack.contracts import (
     AgentName,
@@ -65,6 +66,7 @@ class RuntimeSurfaceService:
     ) -> SurfaceResponse:
         """Perform one validated operation, with default-deny runtime-generated approvals."""
         try:
+            check_cancelled()
             if set(request.__dict__) - set(SurfaceRequest.model_fields):
                 raise ValueError("unexpected request fields")
             request = SurfaceRequest.model_validate_json(request.model_dump_json())
@@ -164,7 +166,7 @@ class RuntimeSurfaceService:
             return allowed
 
         def emit(event: SurfaceEvent) -> None:
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(Exception, RequestCancelledError):
                 progress(event)
 
         def observe(record: TaskRecord) -> None:

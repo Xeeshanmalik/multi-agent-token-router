@@ -78,11 +78,30 @@ def call(
 
 
 def run_messages(service: FakeService, messages: Sequence[object]) -> list[dict[str, Any]]:
-    """Run a finite in-memory stream and decode every stdout line as protocol JSON."""
-    source = io.StringIO("".join(json.dumps(message) + "\n" for message in messages))
-    output = io.StringIO()
+    """Keep the fake client connected until all requests receive their protocol replies."""
+    source = Feed()
+    expected = sum(isinstance(m, dict) and "id" in m and "method" in m for m in messages)
+    received = 0
+    for message in messages:
+        source.send(message)
+
+    def respond(message: dict[str, Any]) -> None:
+        nonlocal received
+        if message.get("method") == "elicitation/create":
+            source.send({"jsonrpc": "2.0", "id": message["id"], "result": {"action": "decline"}})
+        elif "id" in message and ("result" in message or "error" in message):
+            received += 1
+            if received >= expected:
+                source.end()
+
+    if not expected:
+        source.end()
+    output = Capture(respond)
     errors = io.StringIO()
-    serve_stdio(service, input=source, output=output, errors=errors)
+    try:
+        serve_stdio(service, input=source, output=output, errors=errors)
+    finally:
+        source.end()
     assert errors.getvalue() == ""
     return [json.loads(line) for line in output.getvalue().splitlines()]
 

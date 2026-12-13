@@ -1,7 +1,8 @@
 # M5 integration and acceptance record
 
-Status: implementation integrated; combined offline verification passed; independent review
-pending. Live acceptance is pending. Base is merged M4 `92c24da` (PR22); shared seed `171d84d`.
+Status: implementation integrated; review fixes and combined offline verification passed;
+independent re-review pending. Live acceptance is pending. Base is merged M4 `92c24da`
+(PR22); shared seed `171d84d`.
 The original source checkout and previous worktrees are preserved.
 
 ## Scope and shared ownership
@@ -65,15 +66,27 @@ and owns the authoritative combined verification. Confirmed pre-integration chec
 focused tests, B2 94 plus three real-facade cases, B3 60 focused tests; no interrupted full
 suite is counted as a pass.
 
-Combined offline suite: **1582 passed in 102.49 seconds**. Ruff format/check passed (264
-files); strict mypy passed (140 source files); git diff --check passed. Unit/integration tests
+Initial combined offline suite at `8b130c4`: 1582 passed in 102.49 seconds. After review fixes:
+**1627 passed in 101.13 seconds**. Ruff format/check passed (270 files); strict mypy passed
+(141 source files); git diff --check passed. Unit/integration tests
 use fake adapters/loopback servers and temporary repos only. Production sandbox settings
 were unchanged; the test invocation had OS permission for fake loopback binds.
 
 Offline-built isolated installed wheel passed public annotations, four-key worker schema,
 schema v3, CLI init/MCP config/native links, generated launcher files, guarded fake cloud
 delegate, stdio/status, shell exit and read-only fake-labeled stats. No launcher script or
-actual model/client task was run. Exact-source independent review and CI are pending.
+actual model/client task was run. The wheel was rebuilt and this smoke repeated after review
+fixes, with a connected MCP input held open until its response. Exact-source re-review and
+final-head CI are pending.
+
+Independent review of `8b130c4` reproduced three findings, all addressed with regression
+tests: active MCP cancellation/EOF now reaches cooperative runtime cancellation and native
+process-group cleanup; spend reconciles logged attempts and settled admissions without
+double counting, preserving unknown token evidence; valid TOML with malformed metadata
+shapes now produces bounded warnings rather than an AttributeError. Cancellation tests
+include the real facade/Director/native runner, task cancellation state, FIFO waiters,
+wrong/stale request IDs and late-success suppression. No asynchronous thread termination
+or sandbox relaxation was introduced. These fixes still require independent re-review.
 
 Focused coordinator tests cover
 route without durable state, approval decline without dispatch, real task progress/brief/

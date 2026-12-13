@@ -76,15 +76,16 @@ def test_nonliteral_or_malformed_approval_fails_closed(answer: object) -> None:
 
 
 def test_client_cancel_notification_declines_current_request() -> None:
-    service, _ = interactive(None, cancel=True)
-    assert service.granted == [False]
+    service, replies = interactive(None, cancel=True)
+    assert not any(service.granted)
+    assert replies[-1]["result"]["isError"] is True
 
 
 @pytest.mark.parametrize("capabilities", [{}, {"elicitation": {"url": {}}}])
 def test_unsupported_form_capability_cannot_approve(capabilities: dict[str, object]) -> None:
     service = FakeService(ask=True)
     replies = run_messages(service, [*initialization(capabilities), call()])
-    assert service.granted == [False]
+    assert not any(service.granted)
     assert not any(reply.get("method") == "elicitation/create" for reply in replies)
 
 
@@ -124,7 +125,7 @@ def test_mismatched_response_id_never_approves(wrong: object) -> None:
         serve_stdio(service, input=feed, output=Capture(respond))
     finally:
         feed.end()
-    assert service.granted == [False]
+    assert not any(service.granted)
 
 
 def test_eof_while_prompting_declines() -> None:
@@ -139,7 +140,8 @@ def test_eof_while_prompting_declines() -> None:
         serve_stdio(service, input=feed, output=output)
     finally:
         feed.end()
-    assert service.granted == [False]
+    assert not any(service.granted)
+    assert not any(json.loads(line).get("id") == 2 for line in output.getvalue().splitlines())
 
 
 def test_unanswered_form_has_absolute_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
