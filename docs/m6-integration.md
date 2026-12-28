@@ -1,10 +1,13 @@
 # M6 integration and acceptance record
 
-Status: implementation integrated; combined verification and independent review pending.
+Status: implementation integrated; independent source review cleared; final combined
+offline verification passed. Live acceptance remains pending.
 User approved telemetry v4/golden YAML v1 and implementation on 2026-12-28. Base is verified
 M5 `a870617` (PR23, still unmerged when work began); proposal `3473328`, contract seed `b433cb5`.
 Original checkout/untracked files and prior worktree registrations are preserved. Deleted
 temporary directories were not pruned/reset; a new integration/m6 worktree was created.
+M5 subsequently merged as `a36b5e7`. Integration merge `50a4ffe` reconciles that main base;
+its tree is identical to reviewed source `3f56241`.
 
 ## Ownership and handoffs
 
@@ -73,7 +76,23 @@ tasks.evaluation_run_id tag/exclusion before history windowing and a valid overa
 receipt retaining executed task/cost/usage fields. A real-runtime two-case blocking-review
 regression checks known cost, continued batch execution and isolated category history. A
 post-L3 deadline check and historical v3 schema fixture preserve honest upgrade behavior.
-Combined re-verification and exact-source re-review remain pending for these corrections.
+These corrections were submitted for combined re-verification and exact-source re-review.
+
+Final independent read-only review cleared exact source
+`3f56241f8154db0650a4bb4b4bfd41bab95c3bfa` with no remaining actionable findings. The reviewer
+independently exercised both blocked-review cases (known .246 total cost and observed usage),
+pre-dispatch immutable evaluation tagging, excluded history with an older production row
+still selected at window=1, preserved global budget accounting and no adaptive learning.
+Their 14 focused migration/wiring/cancellation checks passed; HEAD/worktree were unchanged.
+The corrected installed wheel also passed the full offline smoke again.
+
+The post-review suite had 1928 passing tests and one obsolete historical-schema fixture
+derivation failure. That fixture now reads preserved telemetry_v3.sql instead of deriving a
+historical layout from current DDL. The final complete rerun passed **1929 tests in112.77s**;
+Ruff formatting/lint passed (309 files), strict mypy passed (160 source files), git diff
+--check passed, and the rebuilt installed-wheel smoke passed. Source remains identical to
+the cleared revision. Final-head Ubuntu/macOS CI receipts will be recorded in
+the integration/m6 pull request before it is marked ready.
 
 ## Pending live acceptance and consent
 

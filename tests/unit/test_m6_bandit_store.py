@@ -223,9 +223,8 @@ def test_future_schema_reads_and_writes_are_refused_without_changes(tmp_path: Pa
 
 def test_old_schema_write_uses_shared_migration(tmp_path: Path) -> None:
     path = tmp_path / "db"
-    old = telemetry_schema_sql().split("-- M6 provenance-aware")[0]
     with sqlite3.connect(path) as conn:
-        conn.executescript(old.replace("PRAGMA user_version = 4;", "PRAGMA user_version = 3;"))
+        conn.executescript((Path(__file__).parents[1] / "fixtures/telemetry_v3.sql").read_text())
         conn.execute(
             "INSERT INTO tasks (id,repo_hash,created_at,text_hash,status)"
             " VALUES ('task','r','2026-12-01T00:00:00Z','h','passed')"
