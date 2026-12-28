@@ -88,11 +88,18 @@ The corrected installed wheel also passed the full offline smoke again.
 
 The post-review suite had 1928 passing tests and one obsolete historical-schema fixture
 derivation failure. That fixture now reads preserved telemetry_v3.sql instead of deriving a
-historical layout from current DDL. The final complete rerun passed **1929 tests in112.77s**;
+historical layout from current DDL. The final complete rerun passed **1929 tests in 112.77s**;
 Ruff formatting/lint passed (309 files), strict mypy passed (160 source files), git diff
 --check passed, and the rebuilt installed-wheel smoke passed. Source remains identical to
 the cleared revision. Final-head Ubuntu/macOS CI receipts will be recorded in
 the integration/m6 pull request before it is marked ready.
+
+Initial final-head CI run 52344952638 found two color-sensitive assertions in the new CLI
+tests: Rich ANSI sequences split flag names. The tests now strip ANSI before asserting
+semantic output and force color locally to reproduce the CI mode. This correction changes
+tests/documentation only; the cleared application source remains unchanged. Final-head CI
+results are recorded in [PR #24](https://github.com/Xeeshanmalik/multi-agent-token-router/pull/24)
+after completion. The forced-color CLI regression subset passed all 11 cases locally.
 
 ## Pending live acceptance and consent
 
