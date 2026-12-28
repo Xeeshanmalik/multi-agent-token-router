@@ -15,6 +15,8 @@ from typing import Any, Literal, TypeVar
 import httpx
 from pydantic import BaseModel, ValidationError
 
+from agentstack.cancellation import CancelToken as CancelToken
+from agentstack.cancellation import combine_cancellation
 from agentstack.config import ReasoningEffort
 from agentstack.llm._interruptible import CallControl, run_interruptible
 from agentstack.llm._stream_guard import GuardedStream, parse_sse
@@ -37,21 +39,6 @@ class DeadlineExceededError(LocalClientError):
     """The caller's absolute `deadline` passed (queueing, retries, backoff or streaming)."""
 
 
-class CancelToken:
-    """Set from another thread to abort a queued or running call."""
-
-    def __init__(self) -> None:
-        self._event = threading.Event()
-
-    def cancel(self) -> None:
-        """Request cancellation."""
-        self._event.set()
-
-    def is_set(self) -> bool:
-        """Return True once cancellation was requested."""
-        return self._event.is_set()
-
-
 class FifoGate:
     """A counting semaphore that admits waiters strictly in arrival order."""
 
@@ -64,6 +51,7 @@ class FifoGate:
 
     def acquire(self, timeout_s: float, cancel: CancelToken | None = None) -> None:
         """Wait for a permit; raises `CancelledError` or `LocalClientError` (timeout)."""
+        cancel = combine_cancellation(cancel)
         if cancel is not None and cancel.is_set():
             raise CancelledError("cancelled before queueing")
         ticket = object()
@@ -193,6 +181,7 @@ class LocalClient:
         it the call raises `DeadlineExceededError`. A call that is already cancelled or past
         its deadline never sends a request. Without a deadline only `timeout_s` applies.
         """
+        cancel = combine_cancellation(cancel)
         body = self.request_body(messages, effort, schema, max_tokens=max_tokens)
         _guard(cancel, deadline)
         wait = self._timeout_s if deadline is None else min(self._timeout_s, deadline - _now())

@@ -17,7 +17,14 @@ from agentstack.context.repomap import RepositoryMapBuilder
 from agentstack.context.select import ContextSelector
 from agentstack.context.services import ByteTokenCounter, LocalText
 from agentstack.context.state import ContextSessions
-from agentstack.contracts import Adapter, AgentName, ContextRunOptions, RoutingDecision, RunOptions
+from agentstack.contracts import (
+    Adapter,
+    AgentName,
+    ContextRunOptions,
+    RoutingDecision,
+    RunOptions,
+    TaskRecord,
+)
 from agentstack.director.budget import BudgetGuard
 from agentstack.director.context_flow import TaskContextFlow
 from agentstack.director.orchestration_state import RunState
@@ -124,6 +131,7 @@ def build_runtime(
     local: LocalServices | None = None,
     db_path: Path | None = None,
     identities: Mapping[tuple[AgentName, int], tuple[str, str]] | None = None,
+    progress: Callable[[TaskRecord], None] | None = None,
 ) -> Runtime:
     """Compose real services, with injected adapters/local services for offline testing.
 
@@ -132,7 +140,7 @@ def build_runtime(
     """
     owned_local = local if adapters is not None else local or local_services(config, repo)
     try:
-        return _compose(repo, config, approve, adapters, owned_local, db_path, identities)
+        return _compose(repo, config, approve, adapters, owned_local, db_path, identities, progress)
     except BaseException:
         if owned_local is not None:
             owned_local.client.close()
@@ -147,6 +155,7 @@ def _compose(
     local: LocalServices | None,
     db_path: Path | None,
     identities: Mapping[tuple[AgentName, int], tuple[str, str]] | None,
+    progress: Callable[[TaskRecord], None] | None,
 ) -> Runtime:
     directory = managed_dir(repo)
     runs = directory / "runs"
@@ -227,6 +236,7 @@ def _compose(
         monotonic=time.monotonic,
         now=lambda: datetime.now(UTC),
         context_factory=context_factory,
+        progress=progress,
     )
     runtime = Runtime(director, config, approve, local)
     return runtime

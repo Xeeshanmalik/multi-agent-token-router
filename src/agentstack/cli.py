@@ -69,25 +69,33 @@ def main(
 @app.command()
 def init(path: PathArg = Path(".")) -> None:
     """Set up a repository: agentstack.yaml, AGENTS.md, .mcp.json, .agentstack/."""
-    _not_yet("init", "M5")
+    from agentstack.commands.experience import initialize_command
+
+    initialize_command(path)
 
 
 @app.command("open")
 def open_repo(path: PathArg) -> None:
     """`init` if needed, then `up`, then the Director shell (used by launchers)."""
-    _not_yet("open", "M5")
+    from agentstack.commands.experience import open_project
+
+    open_project(path)
 
 
 @app.command("install-launchers")
 def install_launchers() -> None:
     """Generate Finder Quick Action and Raycast launchers for `agentstack open`."""
-    _not_yet("install-launchers", "M5")
+    from agentstack.commands.experience import install_launchers as generate
+
+    generate()
 
 
 @app.command()
 def shell() -> None:
     """Interactive Director REPL."""
-    _not_yet("shell", "M5")
+    from agentstack.commands.experience import shell_current
+
+    shell_current()
 
 
 @app.command()
@@ -135,13 +143,14 @@ def stats(
     since: Annotated[str, typer.Option(help="Window, e.g. 7d or 24h.")] = "7d",
     web: Annotated[bool, typer.Option(help="Serve a dashboard on 127.0.0.1.")] = False,
 ) -> None:
-    """Compare recorded baseline/brief tokens; general dashboards arrive in M5."""
-    if web:
-        _not_yet("stats --web", "M5")
-    from agentstack.commands.stats import show
+    """Show spend, tokens, routing evidence and recorded baseline/brief comparisons."""
+    from agentstack.commands.stats import serve, show
     from agentstack.director.runtime import telemetry_path
 
-    show(since, telemetry_path())
+    if web:
+        serve(since, telemetry_path())
+    else:
+        show(since, telemetry_path())
 
 
 @app.command("eval")
@@ -156,4 +165,6 @@ def eval_golden(
 @app.command()
 def mcp() -> None:
     """Serve the Director over MCP (stdio) for interactive Claude Code."""
-    _not_yet("mcp", "M5")
+    from agentstack.commands.experience import serve_mcp
+
+    serve_mcp()

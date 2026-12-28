@@ -1,53 +1,76 @@
-"""M4's read-only token comparison view; general dashboards arrive in M5."""
+"""M5 read-only aggregate/token-comparison stats and a fixed-loopback dashboard."""
 
-import re
 import sqlite3
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 
 import typer
+from pydantic import ValidationError
 
-from agentstack.adapters._common import redact
-from agentstack.context.measurement import TokenComparator
-from agentstack.telemetry.context_measurements import SqliteContextMeasurementStore
+from agentstack.config import ConfigError, load_config
+from agentstack.contracts import AgentName, StatsService
+
+
+def _service(database: Path, now: datetime | None = None) -> StatsService:
+    from agentstack.reporting.stats import TelemetryStats
+
+    budgets: dict[AgentName, float] | None = None
+    try:
+        configured = load_config(Path.cwd()).budgets.usd_per_day
+        budgets = {
+            "claude": configured.claude,
+            "codex": configured.codex,
+            "google": configured.google,
+        }
+    except (ConfigError, OSError, ValueError):
+        pass  # Invalid optional budget configuration cannot manufacture a budget value.
+    return TelemetryStats(database, budgets=budgets, now=(lambda: now) if now is not None else None)
+
+
+def _failure(exc: Exception) -> None:
+    # Validation errors contain raw values; SQLite corruption is never printed verbatim.
+    message = (
+        "invalid context measurement record"
+        if "context measurement" in str(exc).lower()
+        else "invalid or unavailable stats metadata"
+    )
+    typer.echo(f"Error: {message}", err=True)
+    raise typer.Exit(1) from exc
 
 
 def show(since: str, database: Path, *, now: datetime | None = None) -> None:
-    """Display recorded comparison evidence without calls, probes, creation or migration."""
-    match = re.fullmatch(r"([1-9][0-9]{0,4})([hd])", since)
-    if match is None:
-        raise typer.BadParameter("window must be positive hours or days, e.g. 24h or 7d")
-    count = int(match[1])
-    delta = timedelta(hours=count) if match[2] == "h" else timedelta(days=count)
+    """Display only recorded observations; no creation, migration, models or experiments."""
+    from agentstack.reporting.stats import render_stats, window
+
     try:
-        records = SqliteContextMeasurementStore(database).list(
-            since=(now or datetime.now(UTC)) - delta
-        )
-        reports = TokenComparator().compare(records)
+        window(since)
+    except ValueError as exc:
+        raise typer.BadParameter("window must be positive hours or days, e.g. 24h or 7d") from exc
+
+    try:
+        report = _service(database, now).report(since)
+        typer.echo(render_stats(report))
+    except (OSError, ValueError, RuntimeError, sqlite3.Error, ValidationError) as exc:
+        _failure(exc)
+
+
+def serve(since: str, database: Path) -> None:
+    """Serve metadata on loopback until interrupted; never auto-open a browser."""
+    from agentstack.reporting.dashboard import Dashboard
+    from agentstack.reporting.stats import window
+
+    try:
+        window(since)
+    except ValueError as exc:
+        raise typer.BadParameter("window must be positive hours or days, e.g. 24h or 7d") from exc
+
+    try:
+        stats = _service(database)
+        stats.report(since)  # Validate the requested window/database before binding.
+        dashboard = Dashboard(stats, default_since=since)
+        typer.echo("Dashboard: http://127.0.0.1:8765 (Ctrl-C to stop)")
+        dashboard.serve()
+    except KeyboardInterrupt:
+        return
     except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
-        typer.echo(f"Error: {redact(str(exc))}", err=True)
-        raise typer.Exit(1) from exc
-    typer.echo("Token comparison: reported provider input+output plus local packing overhead.")
-    if not reports:
-        typer.echo("No token comparisons recorded in this window.")
-    if not any(report.evidence == "live" for report in reports):
-        typer.echo(
-            "No live comparison is recorded. Fake/unverified evidence is not live acceptance."
-        )
-    for report in reports:
-        typer.echo(f"Experiment {redact(report.experiment_id)} [{report.evidence}]")
-        for pair in report.pairs:
-            values = (
-                f"baseline={pair.baseline_tokens} brief={pair.brief_tokens} "
-                f"saved={pair.saved_tokens:+d}"
-                if pair.saved_tokens is not None
-                else "tokens/savings unknown or incomparable"
-            )
-            typer.echo(f"  {redact(pair.sample_id)}: {pair.status}; {values}")
-        if report.complete:
-            typer.echo(
-                f"  Total baseline={report.baseline_tokens} brief={report.brief_tokens} "
-                f"saved={report.saved_tokens}; complete data, not milestone acceptance."
-            )
-        else:
-            typer.echo("  Aggregate totals/savings unavailable: incomplete comparison.")
+        _failure(exc)

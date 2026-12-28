@@ -64,6 +64,7 @@ class Director:
         monotonic: Callable[[], float],
         now: Callable[[], datetime],
         context_factory: Callable[[RunState, ContextRunOptions], TaskContextFlow] | None = None,
+        progress: Callable[[TaskRecord], None] | None = None,
     ) -> None:
         self._config = config
         self._router = router
@@ -78,6 +79,7 @@ class Director:
         self._monotonic = monotonic
         self._now = now
         self._context_factory = context_factory
+        self._progress = progress
 
     def plan(self, task: TaskSpec, context: RoutingContext, options: RunOptions) -> RoutingDecision:
         """Return the routing decision with no worktree, reservation, note, state or telemetry."""
@@ -126,6 +128,7 @@ class Director:
             record=record,
             tasks=self._tasks,
             telemetry=self._telemetry,
+            progress=self._progress,
         )
         if self._context_factory is not None:
             state.context_flow = self._context_factory(

@@ -15,6 +15,8 @@ Spec: `docs/BUILD_PROMPT.md`. Verified CLI flags: `docs/cli-contracts.md`.
   M4 agents must follow `docs/m4-interfaces.md` and their exclusive task file under `tasks/`.
   All `_contract*`, `_context*` and `_measurement*` declarations remain integrator-owned.
   M4 preparation does not authorize component implementation; wait for the user's go.
+  M5 agents follow `docs/m5-interfaces.md` and `tasks/M5-B*.md`. The next-stage go authorizes
+  M5 implementation; all surface/stats declaration modules and shared wiring stay integrator-owned.
 - Commands not built yet exit with code 3 and name the milestone that delivers them.
 - Milestones: `feat(mN): …` commits; stop after each, report and wait for "go".
 
