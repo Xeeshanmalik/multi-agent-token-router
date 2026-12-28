@@ -17,8 +17,8 @@ Spec: `docs/BUILD_PROMPT.md`. Verified CLI flags: `docs/cli-contracts.md`.
   M4 preparation does not authorize component implementation; wait for the user's go.
   M5 agents follow `docs/m5-interfaces.md` and `tasks/M5-B*.md`. The next-stage go authorizes
   M5 implementation; all surface/stats declaration modules and shared wiring stay integrator-owned.
-  M6 preparation is in `docs/m6-interfaces.md` and `tasks/M6-B*.md`. Schema/golden-format
-  approval and a coordinator contract-seed SHA are required before implementation.
+  M6 interfaces are in `docs/m6-interfaces.md` and `tasks/M6-B*.md`. The user approved schema
+  v4/golden v1 and implementation on 2026-12-28; agents start from the coordinator seed SHA.
   All `_adaptive*` / `_eval*` declarations, telemetry migrations, CLI/runtime and shared
   reporting integration remain coordinator-owned; agents follow their exclusive allowlists.
 - Commands not built yet exit with code 3 and name the milestone that delivers them.

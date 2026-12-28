@@ -1,7 +1,7 @@
 # M6 proposal: adaptive routing and evaluation
 
-Status: preparation only. User approval is required for the proposed additive telemetry v4
-and versioned golden YAML before declarations, migrations or component implementation.
+Status: telemetry v4, golden YAML v1 and M6 implementation approved by the user's go-ahead
+on 2026-12-28. The coordinator publishes a contract seed before parallel component work.
 Prepared on M5 head `a870617`; PR #23 is still open. Do not merge it or rewrite main as part
 of preparation. A seed may stack on verified M5; reconcile with merged M5 before final M6
 integration/merge and keep the dependency explicit until then.
@@ -187,6 +187,12 @@ class GoldenEvaluationService(Protocol):
 ```
 
 B2 exports load_golden(path: Path) -> GoldenSet, GoldenRunner and render_eval(report) -> str.
+Frozen constructor: GoldenRunner(*, repo_hash: str, evidence: EvidenceKind = "unverified",
+now: Callable[[], datetime] | None = None). Run identity/evidence is supplied by trusted
+composition. record_run inserts running then legally advances to one terminal status;
+immutable run_id/created_at/evidence/manifest_digest/repo_hash/total_cases cannot change.
+All exact result fields/defaults are in the seed's public contracts; methods above remain
+unchanged. Metrics groups are AdaptiveMetricsGroup records within AdaptiveMetricsReport.
 The runner validates the whole suite and obtains fresh approval for each distinct verify
 command before execute. --yes authorizes the selected paid batch within existing configured
 caps; it is not implicit approval of arbitrary repository commands. Without verification
