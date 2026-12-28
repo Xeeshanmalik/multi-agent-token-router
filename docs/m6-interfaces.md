@@ -130,6 +130,11 @@ denominators, exclusions and separate evidence groups; None remains unavailable.
 
 Add four metadata-only tables without dropping/relabeling existing rows:
 
+Review correction: also add nullable tasks.evaluation_run_id referencing evaluation_runs.
+Telemetry sets it atomically at begin, refuses identity changes, and production category
+history excludes tagged tasks before windowing. This isolates both M3 category-floor and
+M6 adaptive learning while global budget accounting still includes evaluation spend.
+
 | Table | Identity and content |
 | --- | --- |
 | adaptive_outcomes | task_id PK/FK tasks; created_at, evidence, task_type, complexity, agent, nullable success/cost, validated payload_json |

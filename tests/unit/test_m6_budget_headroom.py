@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from agentstack.config import Config
-from agentstack.contracts import TaskRecord, TaskSpec, telemetry_schema_sql
+from agentstack.contracts import TaskRecord, TaskSpec
 from agentstack.director.budget import BudgetGuard
 from agentstack.telemetry.db import SqliteTelemetryStore
 
@@ -35,11 +35,8 @@ def test_v3_cloud_preview_reads_without_upgrading_or_blocking(tmp_path: Path) ->
     import sqlite3
 
     path = tmp_path / "db"
-    historical = telemetry_schema_sql().split("-- M6 provenance-aware")[0]
     with sqlite3.connect(path) as conn:
-        conn.executescript(
-            historical.replace("PRAGMA user_version = 4;", "PRAGMA user_version = 3;")
-        )
+        conn.executescript((Path(__file__).parents[1] / "fixtures/telemetry_v3.sql").read_text())
     before = path.read_bytes()
     guard = BudgetGuard(path, Config().budgets, now=lambda: datetime.now(UTC))
     assert "codex" in guard.preview("task", {"codex": 0.1}, 1.0).allowed

@@ -39,4 +39,5 @@ CREATE TABLE IF NOT EXISTS evaluation_cases (
     payload_json TEXT NOT NULL,
     PRIMARY KEY (run_id, case_id)
 );
+ALTER TABLE tasks ADD COLUMN evaluation_run_id TEXT REFERENCES evaluation_runs(run_id);
 PRAGMA user_version = 4;

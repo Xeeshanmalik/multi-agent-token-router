@@ -42,6 +42,7 @@ class EvalRuntimeFactory(Protocol):
         *,
         db_path: Path | None = None,
         learn: bool = True,
+        evaluation_run_id: str | None = None,
     ) -> Runtime: ...
 
 
@@ -130,7 +131,14 @@ class LocalGoldenExecutor:
             runtime: Runtime | None = None
             try:
                 check_cancelled()
-                runtime = self._factory(clone, config, approve, db_path=self._database, learn=False)
+                runtime = self._factory(
+                    clone,
+                    config,
+                    approve,
+                    db_path=self._database,
+                    learn=False,
+                    evaluation_run_id=self._run_id,
+                )
                 task = TaskSpec(id=task_id, text=case.task)
                 context = routing_context(clone, task.timeout_s)
                 options = runtime.preview_options(agent=None, readonly=case.readonly, max_usd=None)
@@ -173,6 +181,8 @@ class LocalGoldenExecutor:
         workers = [a for a in attempts if a.role in ("worker", "tier0")]
         last = workers[-1] if workers else None
         verified = last.verification.passed if last is not None and last.verification else None
+        if record.status is not TaskStatus.PASSED and workers:
+            verified = False
         if record.status is TaskStatus.PASSED and verified is None:
             check_cancelled()
             remaining = timeout - (time.monotonic() - started)

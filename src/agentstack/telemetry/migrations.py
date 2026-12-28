@@ -56,6 +56,10 @@ def migrate_telemetry(connection: sqlite3.Connection) -> None:
             "evaluation_runs",
             "evaluation_cases",
         }.issubset(tables):
+            if "evaluation_run_id" not in {
+                row[1] for row in connection.execute("PRAGMA table_info(tasks)")
+            }:
+                raise MigrationError("inconsistent evaluation task provenance column")
             connection.commit()
             return
         else:

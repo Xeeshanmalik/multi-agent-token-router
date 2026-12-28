@@ -307,6 +307,8 @@ class Director:
             observation = observation.model_copy(
                 update={"routing_duration_s": max(self._monotonic() - started, 0.0)}
             )
+        if context.deadline is not None and self._monotonic() >= context.deadline:
+            raise NoEligibleRouteError("deadline_exceeded: task deadline reached during routing")
         return decision, hint, verdict, observation
 
     def _needs_review(self, decision: RoutingDecision) -> bool:

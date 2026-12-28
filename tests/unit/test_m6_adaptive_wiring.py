@@ -3,6 +3,7 @@
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
 from test_m3_orchestration_support import decision_for, fake
 
 from agentstack.config import Config
@@ -95,3 +96,38 @@ def test_missing_worker_verification_is_unknown_not_a_learned_failure(tmp_path: 
     )
     service.finish(record)
     assert cells.outcomes[0].success is None
+
+
+def test_adaptive_work_cannot_extend_the_plan_deadline(tmp_path: Path) -> None:
+    from test_m3_orchestration_support import build
+
+    from agentstack.contracts import AdaptiveObservation
+    from agentstack.director.orchestrator import NoEligibleRouteError
+
+    adapter = fake(tmp_path, "codex", 2)
+    harness = build(tmp_path, {("codex", 2): adapter}, decision_for("codex", 2))
+
+    class Slow:
+        def choose(self, baseline, *args, **kwargs):  # type: ignore[no-untyped-def]
+            harness.clock.t += 2
+            return baseline, AdaptiveObservation(
+                task_id="t1",
+                created_at=harness.clock.now(),
+                evidence="fake",
+                baseline_agent="codex",
+                baseline_tier=2,
+                proposed_agent="codex",
+                proposed_tier=2,
+                eligible=False,
+                shadow=True,
+                applied=False,
+                explored=False,
+                routing_duration_s=2.0,
+            )
+
+    harness.director._adaptive = Slow()
+    with pytest.raises(NoEligibleRouteError, match="deadline_exceeded"):
+        harness.director.plan(harness.task(), harness.context(deadline=1001), harness.options())
+    assert harness.tasks.puts == []
+    assert harness.budget.tickets == []
+    assert adapter.calls == []

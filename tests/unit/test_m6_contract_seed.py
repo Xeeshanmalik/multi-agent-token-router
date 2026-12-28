@@ -2,6 +2,7 @@
 
 import sqlite3
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
@@ -13,7 +14,6 @@ from agentstack.contracts import (
     GoldenCase,
     GoldenExecutionResult,
     GoldenSet,
-    telemetry_schema_sql,
 )
 from agentstack.telemetry.migrations import migrate_telemetry
 
@@ -78,8 +78,7 @@ def test_golden_set_rejects_duplicate_ids_and_boolean_version() -> None:
 
 def test_v3_migration_preserves_legacy_bandit_and_task_records() -> None:
     conn = sqlite3.connect(":memory:")
-    old = telemetry_schema_sql().split("-- M6 provenance-aware")[0]
-    conn.executescript(old.replace("PRAGMA user_version = 4;", "PRAGMA user_version = 3;"))
+    conn.executescript((Path(__file__).parents[1] / "fixtures/telemetry_v3.sql").read_text())
     conn.execute(
         "INSERT INTO tasks (id,repo_hash,created_at,text_hash,status) "
         "VALUES ('old','repo','2026-12-01T00:00:00Z','hash','passed')"

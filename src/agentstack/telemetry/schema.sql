@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     duration_s      REAL,
     max_usd         REAL CHECK (max_usd >= 0),
     cost_unknown    INTEGER NOT NULL DEFAULT 0 CHECK (cost_unknown IN (0, 1)),
-    task_text       TEXT                          -- NULL unless store_text is explicitly enabled
+    task_text       TEXT,                         -- NULL unless store_text is explicitly enabled
+    evaluation_run_id TEXT REFERENCES evaluation_runs(run_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_tasks_created ON tasks(created_at);

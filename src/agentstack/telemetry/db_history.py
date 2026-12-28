@@ -62,7 +62,8 @@ def category_history(
     """
     if conn is None or window <= 0:
         return []
-    if conn.execute("PRAGMA user_version").fetchone()[0] not in (2, 3, TELEMETRY_SCHEMA_VERSION):
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if version not in (2, 3, TELEMETRY_SCHEMA_VERSION):
         return []
     marks = ",".join("?" for _ in _TERMINAL)
     sql = (
@@ -74,6 +75,8 @@ def category_history(
         "  AND a.role IN ('worker', 'tier0'))"
     )
     params: list[object] = [*_TERMINAL]
+    if version >= 4:
+        sql += " AND evaluation_run_id IS NULL"
     if task_type is not None:
         sql += " AND task_type = ?"
         params.append(task_type)

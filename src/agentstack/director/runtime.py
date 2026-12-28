@@ -136,6 +136,7 @@ def build_runtime(
     identities: Mapping[tuple[AgentName, int], tuple[str, str]] | None = None,
     progress: Callable[[TaskRecord], None] | None = None,
     learn: bool = True,
+    evaluation_run_id: str | None = None,
 ) -> Runtime:
     """Compose real services, with injected adapters/local services for offline testing.
 
@@ -145,7 +146,16 @@ def build_runtime(
     owned_local = local if adapters is not None else local or local_services(config, repo)
     try:
         return _compose(
-            repo, config, approve, adapters, owned_local, db_path, identities, progress, learn
+            repo,
+            config,
+            approve,
+            adapters,
+            owned_local,
+            db_path,
+            identities,
+            progress,
+            learn,
+            evaluation_run_id,
         )
     except BaseException:
         if owned_local is not None:
@@ -163,12 +173,15 @@ def _compose(
     identities: Mapping[tuple[AgentName, int], tuple[str, str]] | None,
     progress: Callable[[TaskRecord], None] | None,
     learn: bool,
+    evaluation_run_id: str | None,
 ) -> Runtime:
     directory = managed_dir(repo)
     runs = directory / "runs"
     database = db_path or telemetry_path()
     tasks = JsonTaskStore(repo)
-    telemetry = SqliteTelemetryStore(database, store_text=config.telemetry.store_text)
+    telemetry = SqliteTelemetryStore(
+        database, store_text=config.telemetry.store_text, evaluation_run_id=evaluation_run_id
+    )
     available: dict[tuple[AgentName, int], Adapter] = dict(adapters or {})
     if adapters is None:
         available.update(

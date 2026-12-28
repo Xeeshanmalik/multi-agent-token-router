@@ -64,6 +64,17 @@ pass. The compatibility fix and explicit nonwriting v3 cloud planning regression
 Final full-suite/lint/types/wheel results, reviewed source SHA and CI receipts will be recorded
 after they complete. No paid agent calls or actual local model inference occurred.
 
+Initial candidate `daf9b57` completed 1926 tests with one outdated schema-table-set expectation
+failing; that expectation is updated. Its rebuilt installed wheel passed the offline smoke.
+Independent review reproduced two defects: evaluation terminal tasks fed production category
+floors despite adaptive learn=False; and a blocking review could invalidate the case receipt,
+lose observed cost/usage and stop the next case. Both are corrected with an atomic nullable
+tasks.evaluation_run_id tag/exclusion before history windowing and a valid overall-failure
+receipt retaining executed task/cost/usage fields. A real-runtime two-case blocking-review
+regression checks known cost, continued batch execution and isolated category history. A
+post-L3 deadline check and historical v3 schema fixture preserve honest upgrade behavior.
+Combined re-verification and exact-source re-review remain pending for these corrections.
+
 ## Pending live acceptance and consent
 
 - M6: approved ten-task actual eval batch, exact code/repo/CLI/model versions and machine,
