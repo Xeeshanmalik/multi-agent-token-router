@@ -2,6 +2,7 @@
 
 from pydantic import Field
 
+from agentstack._adaptive_models import AdaptiveMetricsReport
 from agentstack._contract_base import AgentName, _Record
 from agentstack._measurement_models import TokenComparisonReport
 
@@ -40,3 +41,4 @@ class StatsReport(_Record):
     providers: list[ProviderStats] = Field(default_factory=list)
     comparisons: list[TokenComparisonReport] = Field(default_factory=list)
     unavailable: list[str] = Field(default_factory=list)
+    adaptive: AdaptiveMetricsReport | None = None

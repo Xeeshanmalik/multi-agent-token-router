@@ -58,11 +58,11 @@ def category_history(
 ) -> list[CategorySample]:
     """Return up to `window` newest terminal tasks per type (one type if `task_type` is given).
 
-    A missing database, or one that is not at the current schema version, has no history.
+    Missing/unsupported databases have no history; additive v2/v3 layouts remain readable.
     """
     if conn is None or window <= 0:
         return []
-    if conn.execute("PRAGMA user_version").fetchone()[0] != TELEMETRY_SCHEMA_VERSION:
+    if conn.execute("PRAGMA user_version").fetchone()[0] not in (2, 3, TELEMETRY_SCHEMA_VERSION):
         return []
     marks = ",".join("?" for _ in _TERMINAL)
     sql = (

@@ -159,7 +159,9 @@ def eval_golden(
     yes: Annotated[bool, typer.Option("--yes", help="Consent to paid agent calls.")] = False,
 ) -> None:
     """Replay the golden set and report routing accuracy, pass rate and cost."""
-    _not_yet("eval", "M6")
+    from agentstack.commands.evaluate import evaluate
+
+    evaluate(golden, yes)
 
 
 @app.command()

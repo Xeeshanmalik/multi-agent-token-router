@@ -6,7 +6,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from agentstack.contracts import ContextConflictError, ContextMeasurement
+from agentstack.contracts import TELEMETRY_SCHEMA_VERSION, ContextConflictError, ContextMeasurement
 from agentstack.telemetry.db_conn import Database
 
 
@@ -49,7 +49,7 @@ class SqliteContextMeasurementStore:
             if conn is None:
                 return []
             version = conn.execute("PRAGMA user_version").fetchone()[0]
-            if version > 3:
+            if version > TELEMETRY_SCHEMA_VERSION:
                 raise ValueError("unsupported future telemetry schema")
             if version < 3:
                 return []

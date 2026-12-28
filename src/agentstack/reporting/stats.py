@@ -57,6 +57,32 @@ class TelemetryStats:
         self._now = now or (lambda: datetime.now(UTC))
 
     def report(self, since: str = "7d") -> StatsReport:
+        """Compose task aggregates and separately snapshotted provenance-aware M6 metrics."""
+        from agentstack.telemetry.adaptive_metrics import SqliteAdaptiveMetricsStore
+
+        report = self._base_report(since)
+        adaptive = SqliteAdaptiveMetricsStore(self._db.path, now=self._now).snapshot(since)
+        live = next((group for group in adaptive.groups if group.evidence == "live"), None)
+        updates: dict[str, object] = {"adaptive": adaptive}
+        unavailable = list(report.unavailable)
+        if live is not None:
+            updates.update(
+                l2_l3_agreement=live.agreement_rate,
+                routing_latency_p50_s=live.routing_latency_p50_s,
+                routing_latency_p95_s=live.routing_latency_p95_s,
+                routing_accuracy=live.routing_accuracy,
+                over_routing_rate=live.over_routing_rate,
+            )
+            if live.routing_latency_count:
+                unavailable = [text for text in unavailable if "Routing latency" not in text]
+            if live.routed_count:
+                unavailable = [text for text in unavailable if "Routing accuracy" not in text]
+            if live.comparison_count:
+                unavailable = [text for text in unavailable if "L2/L3" not in text]
+        updates["unavailable"] = unavailable
+        return StatsReport.model_validate(report.model_copy(update=updates).model_dump())
+
+    def _base_report(self, since: str) -> StatsReport:
         """Aggregate tasks/all their attempts, retaining unknown and failed observations."""
         span = window(since)
         now = self._now()
@@ -73,7 +99,7 @@ class TelemetryStats:
                 }
                 if version == 0 and not tables:
                     return self._aggregate(since, [], [], [], data.Admissions(False, False, []))
-                if version not in (1, 2, 3):
+                if version not in (1, 2, 3, 4):
                     raise data.StatsDataError("Unsupported telemetry schema for stats.")
                 tasks = data.tasks(conn, cutoff, version)
                 selected = {task.task_id for task in tasks}
@@ -248,4 +274,8 @@ def render_stats(report: StatsReport) -> str:
             )
         else:
             lines.append("  Aggregate totals/savings unavailable: incomplete comparison.")
+    if report.adaptive is not None:
+        from agentstack.reporting.adaptive_render import render_adaptive
+
+        lines.append(render_adaptive(report.adaptive))
     return "\n".join(lines)

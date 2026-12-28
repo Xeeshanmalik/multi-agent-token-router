@@ -1,5 +1,13 @@
 # CLI contracts (verified)
 
+M6 implementation on 2026-12-28 rechecked Git2.56.1 `--version`, `clone -h` and `checkout -h`:
+`clone --local --no-hardlinks --no-checkout -- <source> <owned-target>` and `checkout --detach
+<full-local-commit>` are supported. The executor uses the existing no-hooks/no-filters Git
+wrapper; it never fetches or initializes submodules. `agentstack eval --help` confirms existing
+`--golden` and `--yes` flags. --yes approves the configured agent-call batch; distinct manifest
+verification commands still require interactive approval before dispatch. Cached development
+tools: Python3.12.16, Ruff0.17.6, mypy2.4.1. No real golden batch was run for this contract check.
+
 M4 preparation on 2026-12-10 checked `rg 16.0.0` help/version (`--json`, `-F`, `-n`,
 `-g`, `--max-count`, `--max-columns`, `--no-config`). The isolated project now locks
 Tree-sitter 0.27.0 with JavaScript 0.25.0 and TypeScript/TSX 0.23.2 grammars. Installed

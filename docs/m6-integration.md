@@ -1,0 +1,80 @@
+# M6 integration and acceptance record
+
+Status: implementation integrated; combined verification and independent review pending.
+User approved telemetry v4/golden YAML v1 and implementation on 2026-12-28. Base is verified
+M5 `a870617` (PR23, still unmerged when work began); proposal `3473328`, contract seed `b433cb5`.
+Original checkout/untracked files and prior worktree registrations are preserved. Deleted
+temporary directories were not pruned/reset; a new integration/m6 worktree was created.
+
+## Ownership and handoffs
+
+| Owner | Integrated commits | Focused verification |
+| --- | --- | --- |
+| B1 | 220aee4 |73 cases; Ruff and strict mypy on owned files |
+| B2 | aebd0dd, ce3a8bd |125 cases after cancellation/token follow-up; Ruff/mypy |
+| B3 | 3806418, 7086414 |72 cases after unconfirmed-token follow-up; Ruff/mypy |
+
+Owned changes were applied to the combined tree without rewriting their branches. Coordinator
+owns all shared declarations, migrations, CLI/config/runtime/stat composition, real executor,
+compatibility corrections, combined tests, wheel checks and independent review. Exact exclusive
+assignments/interfaces are in m6-interfaces.md and tasks/M6-B*.md.
+
+## Resulting behavior
+
+- L3 uses Beta(1,1) priors, actual labeled sample/threshold and complete-cost qualifications,
+  expected-cost-per-success ranking and deterministic ties. Exploration is strictly cheaper
+  than the deterministic winner, with all qualifications and >50% conservative known budget
+  headroom; never on high risk. Policy/forced/tier0/fanout routes bypass L3. Default shadow
+  records predictions while L2 acts; explicit existing shadow=false activates guarded choices.
+- Candidate pools preserve availability/privacy/category/risk/budget floors. Routes/dry runs
+  only read; actual executions record metadata. Verified first-worker learning is idempotent,
+  separate by provenance, and missing verification/cost stays unknown. Legacy bandit rows
+  remain untouched and are not silently adopted as trusted evidence.
+- Additive v4 preserves prior tasks/attempts/cost/context data. Existing v2/v3 budget/history
+  readers support read-only planning; writes migrate atomically. M4 measurement reads accept
+  current v4, and future schemas remain refused. Older schemas expose no fabricated M6 data.
+- Golden YAML is bounded, strict, locally commit-pinned and grants no model/budget/consent
+  authority. All verification commands are approved before executor calls. --yes is still
+  required for the selected configured agent batch and does not approve repository commands.
+- The real executor uses one disposable no-hardlink local clone per case, then ordinary
+  owned task worktrees, runtime admission/privacy/review/deadline and budget settlement.
+  Config and the approved manifest are pinned; cases cannot be altered/replayed. No automatic
+  merge/source writes. Clients/workspaces/clones close on failure/cancellation, and evaluation
+  cannot update production learning. CLI stdout contains only bounded result metadata.
+- Metrics retain explicit denominators and separate fake/live/unverified groups. Agreement
+  excludes cold-start/ineligible fallback. Counterfactual costs are signed estimates, not
+  measured savings or proof of unchosen success. Golden accuracy is reference-tier agreement,
+  separate from observed verification/pass rate. Missing usage/spend never becomes zero.
+- Existing task aggregates use their original snapshot; adaptive groups use a second bounded
+  read-only snapshot and are not used in cross-snapshot cost arithmetic. M4 token comparison
+  remains intact. Top-level M6 fields use live evidence only; fake groups remain labeled.
+
+## Verification
+
+Seed checks:18 tests plus Ruff/mypy passed. Coordinator's ten-case fake adapter integration
+passed using the real runtime, pinned older commits, native verification, untouched original
+source/HEAD/worktree registrations, disposed clones, ten recorded case/decision receipts and
+zero production learning rows. Cancellation retains budget liability and partial receipts;
+changed/unapproved requests are refused before factory execution. Shadow/active wiring and
+unknown first-worker verification tests passed.
+
+The first combined run was intentionally stopped after finding an old M4 future-version
+check that rejected v4 (6 failed,259 passed before interruption). This is not a verification
+pass. The compatibility fix and explicit nonwriting v3 cloud planning regression are included.
+Final full-suite/lint/types/wheel results, reviewed source SHA and CI receipts will be recorded
+after they complete. No paid agent calls or actual local model inference occurred.
+
+## Pending live acceptance and consent
+
+- M6: approved ten-task actual eval batch, exact code/repo/CLI/model versions and machine,
+  verification results, measured/unknown spend and routing metrics. Offline fake runs do not
+  pass this criterion. Approve the model/account-backed batch and caps, plus verification
+  commands. Downloads/tool installs/image pulls/service activation need separate consent.
+- M5: actual Finder/Raycast registration, unrelated fresh-clone/backend open, interactive
+  Claude MCP delegate and live browser dashboard remain pending under m5-integration.md.
+- M4 live five-task comparison, M3 live five-task demonstration and every pending Phase B
+  item remain open; see phase-b-acceptance.md. Qwen3.5 evidence does not satisfy Qwen4.
+
+No live acceptance is passed by implementation approval. No new dependency, global install,
+model/image download, GUI registration, persistent service change or sandbox relaxation was
+performed. Stop after M6; M7 needs another go.

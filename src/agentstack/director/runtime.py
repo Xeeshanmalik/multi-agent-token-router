@@ -1,5 +1,6 @@
 """Coordinator-owned composition for M3; constructors never start model servers."""
 
+import random
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -21,6 +22,7 @@ from agentstack.contracts import (
     Adapter,
     AgentName,
     ContextRunOptions,
+    EvidenceKind,
     RoutingDecision,
     RunOptions,
     TaskRecord,
@@ -53,6 +55,7 @@ class Runtime:
     config: Config
     approve: Approval
     local: LocalServices | None
+    evidence: EvidenceKind = "unverified"
     _approved: dict[AgentName, float] = field(default_factory=dict)
 
     def close(self) -> None:
@@ -132,6 +135,7 @@ def build_runtime(
     db_path: Path | None = None,
     identities: Mapping[tuple[AgentName, int], tuple[str, str]] | None = None,
     progress: Callable[[TaskRecord], None] | None = None,
+    learn: bool = True,
 ) -> Runtime:
     """Compose real services, with injected adapters/local services for offline testing.
 
@@ -140,7 +144,9 @@ def build_runtime(
     """
     owned_local = local if adapters is not None else local or local_services(config, repo)
     try:
-        return _compose(repo, config, approve, adapters, owned_local, db_path, identities, progress)
+        return _compose(
+            repo, config, approve, adapters, owned_local, db_path, identities, progress, learn
+        )
     except BaseException:
         if owned_local is not None:
             owned_local.client.close()
@@ -156,6 +162,7 @@ def _compose(
     db_path: Path | None,
     identities: Mapping[tuple[AgentName, int], tuple[str, str]] | None,
     progress: Callable[[TaskRecord], None] | None,
+    learn: bool,
 ) -> Runtime:
     directory = managed_dir(repo)
     runs = directory / "runs"
@@ -222,6 +229,24 @@ def _compose(
     def confirm_paid(agent: AgentName, amount: float) -> bool:
         return runtime.confirm_paid(agent, amount)
 
+    from agentstack.director.adaptive_runtime import AdaptiveLifecycle
+    from agentstack.director.meta_router import MetaRouter
+    from agentstack.telemetry.adaptive_metrics import SqliteAdaptiveMetricsStore
+    from agentstack.telemetry.bandit import SqliteBanditStore
+
+    evidence: EvidenceKind = "unverified"
+    if available and all(isinstance(adapter, FakeAdapter) for adapter in available.values()):
+        evidence = "fake"
+    elif available and identities and all(key in identities for key in available):
+        evidence = "live"
+    adaptive = AdaptiveLifecycle(
+        config,
+        MetaRouter(config.routing.meta_router, random_value=random.random),
+        SqliteBanditStore(database),
+        SqliteAdaptiveMetricsStore(database),
+        evidence=evidence,
+        learn=learn,
+    )
     director = Director(
         config=config,
         router=Router(config, local.client if local else None),
@@ -237,6 +262,7 @@ def _compose(
         now=lambda: datetime.now(UTC),
         context_factory=context_factory,
         progress=progress,
+        adaptive=adaptive,
     )
-    runtime = Runtime(director, config, approve, local)
+    runtime = Runtime(director, config, approve, local, evidence)
     return runtime
