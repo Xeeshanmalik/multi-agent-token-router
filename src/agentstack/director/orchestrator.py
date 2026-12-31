@@ -9,6 +9,7 @@ from datetime import datetime
 from agentstack.config import Config
 from agentstack.contracts import (
     Adapter,
+    AdaptiveObservation,
     AgentName,
     BudgetService,
     ContextRunOptions,
@@ -26,6 +27,8 @@ from agentstack.contracts import (
     Verifier,
     WorkspaceManager,
 )
+from agentstack.director.adaptive_runtime import AdaptiveLifecycle
+from agentstack.director.budget import BudgetGuard
 from agentstack.director.context_flow import TaskContextFlow
 from agentstack.director.dispatcher import Dispatcher
 from agentstack.director.orchestration_eligibility import Eligibility, Verdict
@@ -65,6 +68,7 @@ class Director:
         now: Callable[[], datetime],
         context_factory: Callable[[RunState, ContextRunOptions], TaskContextFlow] | None = None,
         progress: Callable[[TaskRecord], None] | None = None,
+        adaptive: AdaptiveLifecycle | None = None,
     ) -> None:
         self._config = config
         self._router = router
@@ -80,11 +84,12 @@ class Director:
         self._now = now
         self._context_factory = context_factory
         self._progress = progress
+        self._adaptive = adaptive
 
     def plan(self, task: TaskSpec, context: RoutingContext, options: RunOptions) -> RoutingDecision:
         """Return the routing decision with no worktree, reservation, note, state or telemetry."""
         clock = self._clock(task, context)
-        decision, _, _ = self._route(
+        decision, _, _, _ = self._route(
             task,
             self._with_deadline(context, clock),
             options,
@@ -153,6 +158,12 @@ class Director:
                         state.context_flow.record()
                 else:
                     state.context_flow.record()
+            if self._adaptive is not None:
+                if sys.exception() is not None:
+                    with contextlib.suppress(Exception):
+                        self._adaptive.finish(state.record)
+                else:
+                    self._adaptive.finish(state.record)
 
     def record_fanout(
         self,
@@ -192,7 +203,7 @@ class Director:
         record: TaskRecord,
     ) -> TaskRecord:
         try:
-            decision, _, _ = self._route(
+            decision, _, _, _ = self._route(
                 task, context, options, cap, self._eligibility(self._clock(task, context))
             )
         except NoEligibleRouteError as exc:
@@ -207,7 +218,7 @@ class Director:
         eligibility = self._eligibility(state.clock)
         state.set_status(TaskStatus.ROUTING)
         try:
-            decision, hint, verdict = self._route(
+            decision, hint, verdict, observation = self._route(
                 state.task, state.context, state.options, state.cap, eligibility
             )
         except NoEligibleRouteError as exc:
@@ -215,6 +226,8 @@ class Director:
         state.readonly = state.options.readonly or hint.readonly or decision.readonly
         state.update(decision=decision, requires_review=self._needs_review(decision))
         self._telemetry.record_decision(decision)
+        if self._adaptive is not None and observation is not None:
+            self._adaptive.observe(observation)
         if decision.fanout:
             return state.finish(
                 TaskStatus.FAILED, "fanout_requires_m7", "complexity-5 fan-out is built in M7"
@@ -242,7 +255,8 @@ class Director:
         options: RunOptions,
         cap: float,
         eligibility: Eligibility,
-    ) -> tuple[RoutingDecision, RouteHint, Verdict]:
+    ) -> tuple[RoutingDecision, RouteHint, Verdict, AdaptiveObservation | None]:
+        started = self._monotonic()
         verdict = eligibility.check(task, context, options, cap)
         if context.deadline is not None and self._monotonic() >= context.deadline:
             raise NoEligibleRouteError(
@@ -274,7 +288,28 @@ class Director:
                     "reasons": [*decision.reasons, f"raised to tier {hint.min_tier} by policy"],
                 }
             )
-        return decision, hint, verdict
+        observation = None
+        if self._adaptive is not None:
+            keys = eligibility.available_keys()
+            headroom = (
+                self._budget.headroom(task.id, verdict.allowed, cap)
+                if isinstance(self._budget, BudgetGuard)
+                else None
+            )
+            decision, observation = self._adaptive.choose(
+                decision,
+                keys,
+                verdict.allowed,
+                headroom,
+                created_at=self._now(),
+                duration_s=max(self._monotonic() - started, 0.0),
+            )
+            observation = observation.model_copy(
+                update={"routing_duration_s": max(self._monotonic() - started, 0.0)}
+            )
+        if context.deadline is not None and self._monotonic() >= context.deadline:
+            raise NoEligibleRouteError("deadline_exceeded: task deadline reached during routing")
+        return decision, hint, verdict, observation
 
     def _needs_review(self, decision: RoutingDecision) -> bool:
         risk = decision.classifier.risk if decision.classifier else None

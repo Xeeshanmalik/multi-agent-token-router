@@ -30,7 +30,7 @@ class Usage:
 
 
 def check_store(conn: sqlite3.Connection) -> bool:
-    """Return True if the store is v2 and usable, False if it is empty (no usage yet).
+    """Accept known additive budget layouts, or False for an empty store with no usage.
 
     Raises UnsafeStoreError for a legacy (v1) or otherwise inconsistent database.
     """
@@ -38,7 +38,7 @@ def check_store(conn: sqlite3.Connection) -> bool:
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if version == 0 and not tables:
         return False
-    if version != TELEMETRY_SCHEMA_VERSION or "budget_reservations" not in tables:
+    if version not in (2, 3, TELEMETRY_SCHEMA_VERSION) or "budget_reservations" not in tables:
         raise UnsafeStoreError("telemetry database needs migration before cloud admission")
     return True
 

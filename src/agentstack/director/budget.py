@@ -9,7 +9,7 @@ quotas. Unknown estimates, unknown costs and unreconciled legacy usage fail clos
 import math
 import sqlite3
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 
@@ -129,6 +129,50 @@ class BudgetGuard:
         return BudgetSnapshot(allowed=allowed, reasons=reasons, task_remaining_usd=remaining)
 
     # -- reserve --------------------------------------------------------------------------
+
+    def headroom(
+        self, task_id: str, agents: Sequence[AgentName], task_cap_usd: float
+    ) -> float | None:
+        """Conservative task/daily/hourly fraction for exploration; never grants admission."""
+        now = self._now()
+        fractions: list[float] = []
+        try:
+            with self._db.read() as conn:
+                if conn is not None:
+                    check_store(conn)
+                probes: list[AgentName] = [a for a in agents if a != "local"] or ["claude"]
+                for agent in probes:
+                    if (
+                        conn is not None
+                        and conn.execute(
+                            "SELECT 1 FROM budget_reservations WHERE status='unknown' AND "
+                            "(task_id=? OR (day=? AND agent=?)) LIMIT 1",
+                            (task_id, now.date().isoformat(), agent),
+                        ).fetchone()
+                        is not None
+                    ):
+                        return None
+                    usage = read_usage(conn, task_id, agent, now) if conn is not None else None
+                    if usage is not None and (usage.legacy_unknown or usage.task_overrun):
+                        return None
+                    cap = self._cap(task_cap_usd, usage)
+                    if cap <= 0:
+                        return None
+                    used = usage.task_used_usd if usage is not None else 0.0
+                    fractions.append(max(0.0, 1.0 - used / cap))
+                    if agent in agents:
+                        day_cap = getattr(self._config.usd_per_day, agent)
+                        hour_cap = getattr(self._config.calls_per_hour, agent)
+                        if day_cap <= 0 or hour_cap <= 0:
+                            return 0.0
+                        day = usage.day_usd if usage is not None else 0.0
+                        hour = usage.hour_calls if usage is not None else 0
+                        fractions.extend(
+                            (max(0.0, 1.0 - day / day_cap), max(0.0, 1.0 - hour / hour_cap))
+                        )
+        except (UnsafeStoreError, sqlite3.Error):
+            return None
+        return min(fractions) if fractions else None
 
     def reserve(
         self,

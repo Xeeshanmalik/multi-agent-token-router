@@ -43,7 +43,7 @@ def migrate_telemetry(connection: sqlite3.Connection) -> None:
         }
         if version == 0 and not tables:
             scripts = [telemetry_schema_sql()]
-        elif version in (1, 2) and "tasks" in tables:
+        elif version in (1, 2, 3) and "tasks" in tables:
             scripts = [
                 files("agentstack.telemetry").joinpath(f"migration_{n:03d}.sql").read_text()
                 for n in range(version + 1, TELEMETRY_SCHEMA_VERSION + 1)
@@ -51,7 +51,15 @@ def migrate_telemetry(connection: sqlite3.Connection) -> None:
         elif version == TELEMETRY_SCHEMA_VERSION and {
             "budget_reservations",
             "context_measurements",
+            "adaptive_outcomes",
+            "adaptive_decisions",
+            "evaluation_runs",
+            "evaluation_cases",
         }.issubset(tables):
+            if "evaluation_run_id" not in {
+                row[1] for row in connection.execute("PRAGMA table_info(tasks)")
+            }:
+                raise MigrationError("inconsistent evaluation task provenance column")
             connection.commit()
             return
         else:

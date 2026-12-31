@@ -30,9 +30,12 @@ def _require_task(conn: sqlite3.Connection, task_id: str) -> None:
 class SqliteTelemetryStore:
     """Satisfies `contracts.TelemetryStore`. Constructing it creates no files."""
 
-    def __init__(self, db_path: Path, *, store_text: bool = False) -> None:
+    def __init__(
+        self, db_path: Path, *, store_text: bool = False, evaluation_run_id: str | None = None
+    ) -> None:
         self._db = Database(db_path)
         self._store_text = store_text
+        self._evaluation_run_id = evaluation_run_id
 
     def begin(self, task: TaskSpec, record: TaskRecord) -> None:
         """Insert or refresh the task row (idempotent); keeps the first-seen text hash."""
@@ -41,9 +44,14 @@ class SqliteTelemetryStore:
         repo_hash = hashlib.sha256(str(record.repo_root).encode()).hexdigest()[:16]
         text = task.text if self._store_text else None
         with self._db.transaction() as conn:
+            previous = conn.execute(
+                "SELECT evaluation_run_id FROM tasks WHERE id=?", (task.id,)
+            ).fetchone()
+            if previous is not None and previous[0] != self._evaluation_run_id:
+                raise ValueError("task evaluation identity cannot change")
             conn.execute(
                 "INSERT INTO tasks (id, repo_hash, created_at, text_hash, status, max_usd,"
-                " task_text) VALUES (?, ?, ?, ?, ?, ?, ?)"
+                " task_text,evaluation_run_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
                 " ON CONFLICT(id) DO UPDATE SET status = excluded.status,"
                 " max_usd = MIN(COALESCE(tasks.max_usd, excluded.max_usd), excluded.max_usd),"
                 " task_text = COALESCE(excluded.task_text, tasks.task_text)",
@@ -55,6 +63,7 @@ class SqliteTelemetryStore:
                     record.status.value,
                     record.max_usd,
                     text,
+                    self._evaluation_run_id,
                 ),
             )
 

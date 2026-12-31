@@ -18,6 +18,8 @@ def database(path: Path, version: int = 3) -> sqlite3.Connection:
     """Create the requested historical layout for read-only compatibility checks."""
     conn = sqlite3.connect(path)
     if version == 3:
+        conn.executescript((Path(__file__).parents[1] / "fixtures/telemetry_v3.sql").read_text())
+    elif version == 4:
         conn.executescript(telemetry_schema_sql())
     else:
         base = Path(__file__).parents[1] / "fixtures/telemetry_v1.sql"

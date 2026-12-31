@@ -179,6 +179,10 @@ def test_telemetry_schema_creates_tables() -> None:
         "budget_ledger",
         "budget_reservations",
         "context_measurements",
+        "adaptive_outcomes",
+        "adaptive_decisions",
+        "evaluation_runs",
+        "evaluation_cases",
     }
 
 

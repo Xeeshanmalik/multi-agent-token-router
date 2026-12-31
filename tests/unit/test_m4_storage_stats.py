@@ -84,7 +84,7 @@ def test_v2_read_does_not_migrate_then_write_upgrades(tmp_path: Path) -> None:
     assert path.read_bytes() == before
     insert(path, observation())
     with sqlite3.connect(path) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (3,)
+        assert db.execute("PRAGMA user_version").fetchone() == (4,)
         assert db.execute("SELECT COUNT(*) FROM context_measurements").fetchone() == (1,)
 
 

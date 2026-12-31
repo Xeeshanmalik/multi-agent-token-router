@@ -175,7 +175,7 @@ class RoutingDecision(BaseModel):
     estimated_cost_usd: float | None = Field(default=None, ge=0)
 
 
-TELEMETRY_SCHEMA_VERSION = 3
+TELEMETRY_SCHEMA_VERSION = 4
 
 
 def telemetry_schema_sql() -> str:
